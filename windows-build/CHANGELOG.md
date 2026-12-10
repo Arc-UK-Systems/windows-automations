@@ -4,7 +4,12 @@ All notable changes to `Prep-W11.ps1`, `Prep-WS2025-RDSH.ps1`, `Prep-WS2025-Serv
 
 ## [Unreleased]
 
-_Work in progress on the `develop` branch. `$ScriptVersion` is `1.8.0-dev` here; the download one-liners point at `/develop/`. On the v1.8 release cut these revert to `/main/` and `$ScriptVersion` drops to `1.8`._
+_Work in progress on the `develop` branch. `$ScriptVersion` is `1.9.0-dev` here; the download one-liners point at `/develop/`. On the next release cut these revert to `/main/` and `$ScriptVersion` drops the `-dev` suffix._
+
+### Fixed
+- Engineer guide: the example start-up banner now shows `v1.8`, not `v1.7`.
+
+## [v1.8] - 2026-12-10
 
 ### Added
 - **In-place deploy mode (all three scripts).** Each script can now build the machine it runs on and put it straight into service, without making a template to sysprep and clone. The first question in stage 1 is the build mode: **G** gold image (the default, unchanged) or **I** in place. The new `-InPlace` switch skips the question. In place:
@@ -32,7 +37,7 @@ _Work in progress on the `develop` branch. `$ScriptVersion` is `1.8.0-dev` here;
 
 ### Changed
 - **Build scripts renamed** now that they do more than make a template: `Prep-W11-VDI-GoldenImage.ps1` is now `Prep-W11.ps1`, `Prep-WS2025-RDSH-Template.ps1` is `Prep-WS2025-RDSH.ps1`, and `Prep-WS2025-Server-Template.ps1` is `Prep-WS2025-Server.ps1`. The log file names follow. After the v1.8 release, a one-liner saved with an old name gets a 404 from `main`: use the new one-liners in the README or the guide. The log folder `C:\ArcLogs\GoldImagePrep\` is unchanged.
-- **Folder renamed from `gold-image/` to `windows-build/`**, to match the "Windows build standard" name: it now holds the in-place and existing-machine scripts as well as gold-image prep. The one-liner URLs change with it (`.../windows-automations/main/windows-build/...` after v1.8). GitHub doesn't redirect file paths, so saved `/gold-image/` one-liners stop working at the same release as the script renames. Internal names stay: the `C:\ArcLogs\GoldImagePrep\` log folder, the `ArcGoldImageResume` task and the guide's file name.
+- **Folder renamed from `gold-image/` to `windows-build/`**, to match the "Windows build standard" name: it now holds the in-place and existing-machine scripts as well as gold-image prep. The one-liner URLs change with it (`.../windows-automations/develop/windows-build/...` after v1.8). GitHub doesn't redirect file paths, so saved `/gold-image/` one-liners stop working at the same release as the script renames. Internal names stay: the `C:\ArcLogs\GoldImagePrep\` log folder, the `ArcGoldImageResume` task and the guide's file name.
 - **Engineer guide renamed "Windows build standard: gold image or in place"** (Confluence page 1511489537, same page and link) now that the scripts also build in place. It gains a "Deploying one machine in place" section and a "What's planned" table. The README heading and the guide name in each script's help follow it. The script file names and the one-liner URLs didn't change with the guide (see the renames below).
 - **Repository moved to the `Arc-UK-Systems` organisation and renamed `windows-automations`.** The `/develop/` one-liners and fetch URLs now point at `https://raw.githubusercontent.com/Arc-UK-Systems/windows-automations/develop/...`. GitHub redirects the old `Arc-hub-tech/Automations` URLs, so anything saved elsewhere keeps working, but it now depends on that redirect - use the new URL. The same change went to `main` as v1.7.1 / v0.2.2 / v1.0.1.
 - **Script header help brought up to date with v1.7 (all three scripts).** The comment-based headers still described the pre-v1.4 flow ("reboot, verify, then sysprep", "a reboot is required after this script", stage 2 resuming "at your next logon"). The step lists also covered only part of what each script does: W11 listed 7 of its steps and left out FSLogix, BitLocker, hardening, tuning and the answer file. The headers now give:

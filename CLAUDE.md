@@ -24,7 +24,7 @@ The windows-build scripts are fetched at runtime via an `irm` one-liner, so what
 - **`main` = production/live**, and **branch-protected** — changes land via pull request, not direct push. The one-liners in the script headers and `windows-build/README.md` point at `/main/`. Keep it stable; never push work-in-progress here.
 - **`develop` = work in progress.** Its one-liners point at `/develop/` and `$ScriptVersion` carries a `-dev` suffix so dev builds are visually distinct. Commit WIP here (or feature branches off it).
 
-**Release cut:** merge `develop` → `main` (via PR); revert the one-liner URLs to `/main/`; drop the `-dev` suffix from `$ScriptVersion` (e.g. `1.7.0-dev` → `1.7`); move `CHANGELOG` `[Unreleased]` → `[vX.Y]`; tag `vX.Y`. All four windows-build scripts share one version — bump in lockstep.
+**Release cut:** cut a release branch from `main`, take the tool's folder from `develop`, and land it on `main` via PR (a straight `develop` → `main` merge would ship other tools' unreleased work); revert the one-liner URLs to `/main/`; drop the `-dev` suffix from `$ScriptVersion` (e.g. `1.7.0-dev` → `1.7`); move `CHANGELOG` `[Unreleased]` → `[vX.Y]`; tag `vX.Y`. All four windows-build scripts share one version — bump in lockstep.
 
 ## Secrets & safety
 

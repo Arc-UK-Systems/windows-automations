@@ -110,7 +110,7 @@ if ($DeployDesktop) { $DeployInPlace = $true }
 # the CHANGELOG (all three gold-image scripts share one version); use a '-dev'
 # suffix (e.g. 1.8.0-dev) while work accumulates under [Unreleased], and drop it
 # when that work is cut to a released version.
-$ScriptVersion = '1.8.0-dev'
+$ScriptVersion = '1.9.0-dev'
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference    = 'SilentlyContinue'   # Invoke-WebRequest is dramatically faster with the progress UI off

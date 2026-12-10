@@ -1,6 +1,6 @@
 # Windows build standard (gold image prep)
 
-Prep scripts that turn a freshly-installed VM into a sysprep-ready golden image for cloning, or (from 1.8.0-dev) build a single machine **in place** and put it straight into service with no sysprep. See [In-place deploy](#in-place-deploy-no-sysprep).
+Prep scripts that turn a freshly-installed VM into a sysprep-ready golden image for cloning, or (from v1.8) build a single machine **in place** and put it straight into service with no sysprep. See [In-place deploy](#in-place-deploy-no-sysprep).
 
 | Script | Target |
 | --- | --- |
@@ -11,7 +11,7 @@ Prep scripts that turn a freshly-installed VM into a sysprep-ready golden image 
 
 Each script runs on a fresh template VM, in an elevated PowerShell session, in **two stages**. **Stage 1** prompts for the standing-admin password and optional domain-join / computer-naming details, installs the standard app set, debloats, hardens a baseline, tunes performance and writes a sysprep answer file to `C:\Windows\Panther\unattend.xml`, then **reboots itself**. **Stage 2** starts on its own after an automatic sign-in, finishes off and **prompts before running sysprep /generalize**. You then clone the generalised VM. 7-Zip and SumatraPDF come from winget (skipped with a warning if winget isn't on the image); Office, Teams, the WebRTC redirector and FSLogix come from Microsoft's evergreen links.
 
-Each script's full step list, in run order, is in its header: `Get-Help .\Prep-W11.ps1 -Full` (from 1.8.0-dev; earlier versions' help block wasn't picked up by `Get-Help`, so read the top of the file instead).
+Each script's full step list, in run order, is in its header: `Get-Help .\Prep-W11.ps1 -Full` (from v1.8; earlier versions' help block wasn't picked up by `Get-Help`, so read the top of the file instead).
 
 See `CHANGELOG.md` for version history. The engineer guide (Confluence source, "Windows build standard: gold image or in place" in the Data Center space) is `docs/GoldImage-Confluence-Guide.md`.
 
@@ -22,7 +22,7 @@ The download one-liners below are **live**: whatever sits on the branch they poi
 - **`main` — production.** The one-liners here and in each script header fetch from `.../main/...`; `main` is what operators build from. Only validated releases land here, and it is **branch-protected** — changes arrive by pull request, not direct push.
 - **`develop` — work in progress.** On `develop` the same one-liners point at `.../develop/...` and `$ScriptVersion` carries a `-dev` suffix (e.g. `1.8.0-dev`), so a dev build's start-up banner is obviously not production. Do all WIP here (or on short-lived feature branches off it).
 
-**Cutting a release:** merge `develop` → `main` via PR, then as part of the cut revert the one-liner URLs to `/main/`, drop the `-dev` suffix from `$ScriptVersion` (e.g. `1.8.0-dev` → `1.8`), move `CHANGELOG` `[Unreleased]` → `[vX.Y] - <date>`, and tag `vX.Y`. All three scripts share one version — bump in lockstep.
+**Cutting a release:** `develop` also carries other tools' unreleased work, so cut a release branch from `main`, take `windows-build/` from `develop` (`git checkout develop -- windows-build`), and land it on `main` by PR. As part of the cut, revert the one-liner URLs to `/main/`, drop the `-dev` suffix from `$ScriptVersion` (e.g. `1.8.0-dev` → `1.8`), move `CHANGELOG` `[Unreleased]` → `[vX.Y] - <date>`, and tag `vX.Y`. All four scripts share one version — bump in lockstep.
 
 ## Run order
 
@@ -54,7 +54,7 @@ All three scripts use the same **two-stage, download-then-run** flow.
 
 ## In-place deploy (no sysprep)
 
-From 1.8.0-dev, each script can build **this** machine for service instead of making a template. The first question at the start of stage 1 is the build mode: **G** gold image (the default) or **I** in place. To skip the question, add `-InPlace` to the end of the one-liner (`... & $p -InPlace`).
+From v1.8, each script can build **this** machine for service instead of making a template. The first question at the start of stage 1 is the build mode: **G** gold image (the default) or **I** in place. To skip the question, add `-InPlace` to the end of the one-liner (`... & $p -InPlace`).
 
 The starting point is the same as for a gold image: a fresh Windows install, with you signed in as the local admin to keep. For a machine that's already in use, use the Lite script below. W11 in place is still the VDI build, for virtual desktops.
 

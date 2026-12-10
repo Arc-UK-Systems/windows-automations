@@ -10,15 +10,15 @@
 >
 > → **A few questions at the start:** the standing admin password, whether clones join a domain, and a computer name prefix. After that, stage 1 runs to the end without stopping.
 >
-> → **Or build one machine in place (from v1.8, in testing):** the same build on a single machine that goes straight into service, with no sysprep and no cloning. It gets its final name and domain join at the end of stage 2.
+> → **Or build one machine in place (from v1.8):** the same build on a single machine that goes straight into service, with no sysprep and no cloning. It gets its final name and domain join at the end of stage 2.
 >
 > → **The build scripts are for fresh installs only:** the server scripts remove Defender and every script changes security settings, so never run one on a machine already in service.
 >
-> → **For a machine already in service (from v1.8, in testing):** a separate Lite script checks it against the same security baseline and applies what's missing only when you say so, without rebuilding it or rebooting. See "Existing machines: the Lite check".
+> → **For a machine already in service (from v1.8):** a separate Lite script checks it against the same security baseline and applies what's missing only when you say so, without rebuilding it or rebooting. See "Existing machines: the Lite check".
 
-> **Status:** version 1.7 on the main branch, released 14 October 2026. All three templates were tested end to end on Hyper-V lab VMs: stage 1, the automatic reboot, stage 2, sysprep and a cloned first boot. The VMware Tools step, domain join and the winget apps were not part of that test; domain join last passed on a real W11 clone in July 2026. Check those on the first VMware build and report anything unexpected to the script owner.
+> **Status:** version 1.8 on the main branch, released 10 December 2026. In place, desktop mode and the Lite check were tested on Hyper-V lab VMs: all three build scripts in place (rename, failed-join fallback and no-rename paths), desktop mode on a W11 VM, and the Lite check and apply on W11, RDSH and Server. The gold-image flow was last tested end to end, including sysprep and a cloned first boot, at v1.7. Not yet tested: an in-place join to a real domain, desktop mode on a physical PC or laptop, the Lite check on older or domain-joined servers and Intune-managed PCs, and VMware. Check those on first use and report anything unexpected to the script owner.
 
-> **Coming in v1.8:** in-place deploy, described in "Deploying one machine in place". It is on the develop branch as 1.8.0-dev and is not yet on main, so the main one-liner below doesn't have it. All three scripts passed in place on Hyper-V lab VMs on 10 December 2026 (rename, failed-join fallback and no-rename paths), and gold-image mode still writes the answer file and stops at the sysprep prompt. A join to a real domain hasn't been tested in place yet. Until the v1.8 release, use the develop one-liner and only on a machine you can rebuild.
+> **New names in v1.8:** the scripts moved from the `gold-image/` folder to `windows-build/`, and `Prep-W11-VDI-GoldenImage.ps1` became `Prep-W11.ps1`, `Prep-WS2025-RDSH-Template.ps1` became `Prep-WS2025-RDSH.ps1`, and `Prep-WS2025-Server-Template.ps1` became `Prep-WS2025-Server.ps1`. A one-liner saved before v1.8 no longer works: use the ones on this page.
 
 ## Which script
 
@@ -59,12 +59,12 @@
 Open PowerShell as Administrator on the template VM and paste this as a single line. It saves the script next to the logs and runs it. Change both filenames for the template you're building.
 
 ```
-$p="$env:SystemDrive\ArcLogs\GoldImagePrep\Prep-W11.ps1"; md (Split-Path $p) -Force|Out-Null; irm https://raw.githubusercontent.com/Arc-UK-Systems/windows-automations/main/windows-build/Prep-W11.ps1 -OutFile $p; Set-ExecutionPolicy Bypass -Scope Process -Force; & $p
+$p="$env:SystemDrive\ArcLogs\GoldImagePrep\Prep-W11.ps1"; md (Split-Path $p) -Force|Out-Null; irm https://raw.githubusercontent.com/Arc-UK-Systems/windows-automations/develop/windows-build/Prep-W11.ps1 -OutFile $p; Set-ExecutionPolicy Bypass -Scope Process -Force; & $p
 ```
 
 Use this download-then-run form, not `irm | iex`. The automatic reboot needs a script file on disk to resume from; a piped run warns that it can't resume, and you then reboot by hand and run the saved script with `-Resume`.
 
-The first line of the output and of the log shows the script name and version, for example `Prep-W11.ps1  v1.7`.
+The first line of the output and of the log shows the script name and version, for example `Prep-W11.ps1  v1.8`.
 
 ### The questions
 
@@ -112,7 +112,7 @@ If stage 2 hasn't started within two minutes of the automatic sign-in, run it by
 
 ## Deploying one machine in place
 
-From v1.8 (in testing on develop), each script can build the machine it runs on and put it straight into service, instead of making a template. Use it for a one-off server, session host or virtual desktop that won't be cloned. It runs the same build, so the machine ends up to the same standard as a clone.
+From v1.8, each script can build the machine it runs on and put it straight into service, instead of making a template. Use it for a one-off server, session host or virtual desktop that won't be cloned. It runs the same build, so the machine ends up to the same standard as a clone.
 
 ### When to use it
 
@@ -126,7 +126,7 @@ Start from a fresh install, signed in as the admin account to keep, the same as 
 
 ### Running it in place
 
-Use the same one-liner, then answer I to the first question. To skip the question, add `-InPlace` to the end of the line: `... & $p -InPlace`. Until the v1.8 release, change `/main/` in the URL to `/develop/`.
+Use the same one-liner, then answer I to the first question. To skip the question, add `-InPlace` to the end of the line: `... & $p -InPlace`.
 
 | Question | What to enter |
 |---|---|
@@ -193,7 +193,7 @@ The script doesn't turn on BitLocker, so it never handles a recovery key. Intune
 
 ## Existing machines: the Lite check
 
-From v1.8 (in testing on develop), `Prep-Lite.ps1` brings a machine that's already in service up to the build standard's security baseline, without rebuilding it. One script covers W11 PCs and virtual desktops, RDSH and servers; it detects which from the operating system and the RD Session Host role.
+From v1.8, `Prep-Lite.ps1` brings a machine that's already in service up to the build standard's security baseline, without rebuilding it. One script covers W11 PCs and virtual desktops, RDSH and servers; it detects which from the operating system and the RD Session Host role.
 
 ### What it changes, and what it never touches
 
@@ -399,14 +399,14 @@ When you move to a new Windows build, check the answer file with Windows System 
 | In place: stage 2 doesn't start | Run the saved script with `-Resume -InPlace`, or `-Resume -Desktop` for desktop mode |
 | In place: "Couldn't read the saved name/domain settings" | The settings file was missing or unreadable, for example after signing in as a different account. Rename and join the machine by hand |
 
-## What's planned
+## What's new in v1.8
 
-| Item | Status |
+| Item | Where it's described |
 |---|---|
-| In-place deploy for fresh installs: VMs, physical servers and session hosts | v1.8, in testing on develop |
-| `Get-Help .\<script>.ps1 -Full` shows each script's full step list | v1.8, on develop |
-| W11 desktop mode for physical PCs and laptops: no shared computer activation, Teams VDI setting, FSLogix or VDI tuning | v1.8, in testing on develop |
-| Lite check for machines already in service: W11, RDSH and servers | v1.8, in testing on develop |
+| In-place deploy for fresh installs: VMs, physical servers and session hosts | "Deploying one machine in place" |
+| `Get-Help .\<script>.ps1 -Full` shows each script's full step list | Each script's help |
+| W11 desktop mode for physical PCs and laptops: no shared computer activation, Teams VDI setting, FSLogix or VDI tuning | "W11 on a physical PC or laptop: desktop mode" |
+| Lite check for machines already in service: W11, RDSH and servers | "Existing machines: the Lite check" |
 
 ## Reference
 
