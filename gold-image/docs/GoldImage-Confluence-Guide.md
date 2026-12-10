@@ -119,7 +119,7 @@ From v1.8 (in testing on develop), each script can build the machine it runs on 
 | A single machine, built once | In place |
 | A machine already in service | Neither: see "Windows debloat and cleanup" |
 
-Start from a fresh install, signed in as the admin account to keep, the same as for a gold image. In place works on VMs and on physical servers and session hosts. W11 is still the VDI build (shared computer activation, Teams for virtual desktops, FSLogix), so use it in place on virtual desktops only, not on physical PCs.
+Start from a fresh install, signed in as the admin account to keep, the same as for a gold image. In place works on VMs and on physical servers and session hosts. For W11, in place is the VDI build (shared computer activation, Teams for virtual desktops, FSLogix), for virtual desktops. For a physical PC or laptop, use desktop mode, below.
 
 ### Running it in place
 
@@ -158,6 +158,23 @@ After the reboot the machine signs in by itself and stage 2:
 
 The domain join waits until the end of stage 2 on purpose: joining earlier would stop the automatic sign-in into stage 2. If stage 2 doesn't start, run the saved script with `-Resume -InPlace`.
 
+### W11 on a physical PC or laptop: desktop mode
+
+The W11 script has a third answer to the first question: D, desktop. To skip the question, add `-Desktop` to the end of the line. It builds the PC in place, the same as I, but without the settings that only make sense on a virtual desktop.
+
+| Step | In place (I) | Desktop (D) |
+|---|---|---|
+| Microsoft 365 Apps | Shared computer activation | Normal activation, per user |
+| Teams | Marked as running on a virtual desktop | Normal desktop install |
+| FSLogix agent | Installed, turned off | Not installed |
+| WebRTC redirector, in stage 2 | Installed | Not installed |
+| Performance tuning | Full set | Telemetry, error-report, Maps and feedback tasks off, and the first sign-in animation off. Power plan, hibernation, services, network adapter power saving and display settings are left alone, so battery life, sleep and offline files work as normal |
+| BitLocker | Left as it is | Left as it is. Stage 2 says whether C: is encrypted |
+
+Everything else is the same: the standing admin, consumer apps removed, the security baseline, UK settings, the rename and domain join at the end of stage 2. Defender stays on, as on every W11 build.
+
+The script doesn't turn on BitLocker, so it never handles a recovery key. Intune or GPO should turn it on and back the key up to AD or Entra; check that before the PC goes to its user.
+
 ### Checking an in-place machine
 
 | Check | Expected |
@@ -168,6 +185,7 @@ The domain join waits until the end of stage 2 on purpose: joining earlier would
 | `DefaultPassword` under `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon` | Not present |
 | `C:\Windows\Panther\unattend.xml` | Not present |
 | Sentinel (RDSH and Server) | Enrolled before the machine goes into service |
+| BitLocker (desktop mode) | On, with the recovery key backed up to AD or Entra |
 
 ## What the script does
 
@@ -181,7 +199,7 @@ The domain join waits until the end of stage 2 on purpose: joining earlier would
 | Microsoft 365 Apps | Yes | Yes | No |
 | New Teams, for all users | Yes | Yes | No |
 | 7-Zip and SumatraPDF, through winget | Yes | Yes | No |
-| FSLogix agent, installed but not turned on | Yes | Yes | No |
+| FSLogix agent, installed but not turned on | Yes, not in desktop mode | Yes | No |
 | Consumer apps removed | Yes | No | No |
 | Consumer content, Widgets and suggestions turned off | Yes | No | No |
 | "Choose privacy settings" screen skipped for new users | Yes | Yes | Yes |
@@ -192,7 +210,7 @@ The domain join waits until the end of stage 2 on purpose: joining earlier would
 | Server Manager doesn't open at sign-in | No | Yes | Yes |
 | Temporary files and Windows Update cache cleared | Yes | Yes | Yes |
 | Sysprep answer file written (gold image only) | Yes | Yes | Yes |
-| WebRTC redirector, in stage 2 | Yes | Yes | No |
+| WebRTC redirector, in stage 2 | Yes, not in desktop mode | Yes | No |
 
 ### Apps
 
@@ -317,7 +335,7 @@ When you move to a new Windows build, check the answer file with Windows System 
 | A clone sits at the sign-in screen without renaming | No standing admin was set up, so there's no automatic sign-in. Sign in once and the rename runs |
 | A clone didn't join the domain | Read `ArcDomainJoin.log`: the FAILED line gives the reason. Join it by hand |
 | In place: "domain join FAILED" in stage 2 | The domain couldn't be reached or the join account was refused. The machine was still renamed. Reboot, then join it by hand |
-| In place: stage 2 doesn't start | Run the saved script with `-Resume -InPlace` |
+| In place: stage 2 doesn't start | Run the saved script with `-Resume -InPlace`, or `-Resume -Desktop` for desktop mode |
 | In place: "Couldn't read the saved name/domain settings" | The settings file was missing or unreadable, for example after signing in as a different account. Rename and join the machine by hand |
 
 ## What's planned
@@ -326,8 +344,8 @@ When you move to a new Windows build, check the answer file with Windows System 
 |---|---|
 | In-place deploy for fresh installs: VMs, physical servers and session hosts | v1.8, in testing on develop |
 | `Get-Help .\<script>.ps1 -Full` shows each script's full step list | v1.8, on develop |
-| A W11 profile for physical desktops: no shared computer activation, Teams VDI setting, FSLogix or VDI tuning | Planned |
-| In-place support for machines already in use, with safety checks | Planned, after the desktop profile |
+| W11 desktop mode for physical PCs and laptops: no shared computer activation, Teams VDI setting, FSLogix or VDI tuning | v1.8, in testing on develop |
+| In-place support for machines already in use, with safety checks | Planned |
 
 ## Reference
 

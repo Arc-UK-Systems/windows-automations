@@ -55,7 +55,9 @@ All three scripts use the same **two-stage, download-then-run** flow.
 
 From 1.8.0-dev, each script can build **this** machine for service instead of making a template. The first question at the start of stage 1 is the build mode: **G** gold image (the default) or **I** in place. To skip the question, add `-InPlace` to the end of the one-liner (`... & $p -InPlace`).
 
-The starting point is the same as for a gold image: a fresh Windows install, with you signed in as the local admin to keep. Running it on a machine that's already in use isn't supported yet. W11 is still the VDI build, so use it in place on VMs, not physical PCs.
+The starting point is the same as for a gold image: a fresh Windows install, with you signed in as the local admin to keep. Running it on a machine that's already in use isn't supported yet. W11 in place is still the VDI build, for virtual desktops.
+
+**W11 on a physical PC or laptop:** answer **D** (desktop) to the build-mode question, or add `-Desktop`. It's in place, but without the VDI-only steps: Office uses normal activation instead of shared computer licensing, Teams isn't marked as VDI, FSLogix and the WebRTC redirector are skipped, and the tuning keeps only the privacy/telemetry tasks. BitLocker is left for Intune or GPO to turn on and back up; stage 2 reports whether C: is encrypted.
 
 In place, the script:
 

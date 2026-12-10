@@ -15,7 +15,14 @@ _Work in progress on the `develop` branch. `$ScriptVersion` is `1.8.0-dev` here;
 
   The join happens at the end of stage 2, not in stage 1, so it can't break the automatic logon into stage 2. A renamed machine would leave the stored logon domain stale, and domain logon banners or LAPS could block or rotate the stored password. The resume task passes `-InPlace` to stage 2. A manual `-Resume` run also finds the settings file, and a gold-image stage 1 deletes any stale one.
 
-  Phase 1 covers fresh installs only: VMs, plus physical servers and RDSH hosts. A physical-desktop W11 profile (no Shared Computer Licensing, Teams VDI key, FSLogix or VDI tuning) and support for machines already in use are planned follow-ups.
+  Phase 1 covers fresh installs only: VMs, plus physical servers and RDSH hosts. Support for machines already in use is a planned follow-up.
+- **Desktop mode in the W11 script, for physical PCs and laptops.** A third answer to the build-mode question, **D**, or the `-Desktop` switch, which implies in place. It builds this PC in place without the VDI-only steps:
+  - Microsoft 365 Apps installs with normal per-user activation (no `SharedComputerLicensing`);
+  - Teams isn't marked as running on a virtual desktop (no `IsWVDEnvironment`);
+  - FSLogix and the WebRTC redirector are skipped;
+  - the tuning keeps only the privacy/telemetry scheduled tasks (not the defrag task) and the first-logon animation setting. The power plan, hibernation, NTFS, Storage Sense, service, NIC power and default-profile UI changes are skipped, because they hurt a laptop's battery, sleep and offline use.
+
+  BitLocker is left to Intune or GPO, which also back up the recovery key; the script never handles a key. Stage 2 reports whether C: is encrypted. The mode is saved with the in-place settings and passed to stage 2 as `-Resume -Desktop`. A manual `-Resume` also picks it up from the settings file.
 
 ### Changed
 - **Engineer guide renamed "Windows build standard: gold image or in place"** (Confluence page 1511489537, same page and link) now that the scripts also build in place. It gains a "Deploying one machine in place" section and a "What's planned" table. The README heading and the guide name in each script's help follow it. Script file names, the `gold-image/` folder and the one-liner URLs are unchanged.
