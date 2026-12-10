@@ -65,7 +65,7 @@ The first line of the output and of the log shows the script name and version, f
 
 ### The questions
 
-From v1.8 the first question is the build mode, "Gold image or in place? (G/i)". Press Enter or G for a template; the rest of this section and "Stage 1" and "Stage 2" describe that. For I, see "Deploying one machine in place".
+From v1.8 the first question is the build mode, "Gold image or in place? (G/i)"; on W11 it's "Gold image, in place or desktop? (G/i/d)". Press Enter or G for a template; the rest of this section and "Stage 1" and "Stage 2" describe that. For I, see "Deploying one machine in place". For D, see "W11 on a physical PC or laptop: desktop mode".
 
 | Question | What to enter |
 |---|---|
