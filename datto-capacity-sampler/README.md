@@ -37,7 +37,7 @@ header comment for its current version rather than assuming one tool-wide number
 Same two-branch model as the rest of this repo (see root `CLAUDE.md`): `develop` = work in
 progress, `main` = production and branch-protected.
 
-**Git is the source of truth for what's actually deployed**, the same way `gold-image/` and
+**Git is the source of truth for what's actually deployed**, the same way `windows-build/` and
 `gpo/` work, just adapted to how Datto RMM components run rather than an interactive `irm`
 one-liner. Three thin scripts are pasted into the Datto console once —
 `Deploy-ArcCapacitySampler.ps1`, `Invoke-ArcCapacityAnalyse.ps1`, `Invoke-ArcCapacityScreen.ps1`

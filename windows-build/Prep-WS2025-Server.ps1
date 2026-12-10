@@ -14,18 +14,16 @@
     (multi-line paste breaks in the console) - it saves the script next
     to the logs under C:\ArcLogs\GoldImagePrep, then runs it:
 
-       $p="$env:SystemDrive\ArcLogs\GoldImagePrep\Prep-WS2025-RDSH.ps1"; md (Split-Path $p) -Force|Out-Null; irm https://raw.githubusercontent.com/Arc-UK-Systems/windows-automations/develop/gold-image/Prep-WS2025-RDSH.ps1 -OutFile $p; Set-ExecutionPolicy Bypass -Scope Process -Force; & $p
+       $p="$env:SystemDrive\ArcLogs\GoldImagePrep\Prep-WS2025-Server.ps1"; md (Split-Path $p) -Force|Out-Null; irm https://raw.githubusercontent.com/Arc-UK-Systems/windows-automations/develop/windows-build/Prep-WS2025-Server.ps1 -OutFile $p; Set-ExecutionPolicy Bypass -Scope Process -Force; & $p
 
     Why download-then-run (not `irm | iex`): this is a two-stage build.
     Stage 1 installs/configures, sets a one-shot auto-logon, then REBOOTS
-    by itself (also required for the RDSH role + Defender removal). The VM
-    logs back in automatically and stage 2 starts on its own: it installs
-    the Remote Desktop WebRTC redirector (which can't install before that
-    reboot), re-sweeps appx, reminds you to enrol Sentinel + verify
-    Office/Teams, and prompts before syspreping. The reboot/resume needs a
-    real script file on disk to relaunch, which a piped `irm | iex` run
-    does not have.
-    (A local copy works too: just run `.\Prep-WS2025-RDSH.ps1`.)
+    by itself (also required for the Defender removal). The VM logs back
+    in automatically and stage 2 starts on its own: it re-sweeps appx,
+    reminds you to enrol Sentinel, and prompts before syspreping. The
+    reboot/resume needs a real script file on disk to relaunch, which a
+    piped `irm | iex` run does not have.
+    (A local copy works too: just run `.\Prep-WS2025-Server.ps1`.)
     A piped `irm | iex` run still works but cannot auto-reboot/resume - it
     falls back to telling you to reboot and re-run with -Resume.
 
@@ -44,58 +42,52 @@
 ================================================================
 
 .SYNOPSIS
-    Windows Server 2025 multi-session (RD Session Host) template prep - run once on
-    the template VM; it reboots itself between the two stages and prompts before sysprep.
+    Windows Server 2025 general-purpose template prep - for member/app/file
+    servers etc. that do NOT run the RD Session Host role or multi-user
+    desktop sessions. For RDSH/VDI hosts, use Prep-WS2025-RDSH.ps1
+    instead - this script deliberately leaves out anything specific to
+    shared sessions (no M365 Apps, Teams, WebRTC redirector, or FSLogix).
+    Run once on the template VM; it reboots itself between the two stages and
+    prompts before sysprep.
     Stage 1:
     1. Adopts the logged-in local admin as the standing admin; disables the
        built-in Administrator
     2. Prompts for (optional) domain join details and a computer-name prefix, applied
        on each clone's own first boot rather than baked as one static value
-    3. Installs the RD Session Host role
-    4. Detects VMware platform (via BIOS/SMBIOS) and installs/upgrades VMware Tools if out of date
-    5. Removes Windows Defender (Sentinel EDR is the AV/EDR on these hosts)
-    6. Installs Microsoft 365 Apps (64-bit, Monthly Enterprise, Shared Computer Licensing - mandatory on RDSH)
-    7. Installs new Teams machine-wide (VDI-optimised)
-    8. Installs common apps (7-Zip, SumatraPDF) via winget
-    9. Installs FSLogix agent (profile container config left as placeholders)
-    10. Sweeps unprovisioned appx packages (sysprep blockers)
-    11. Ensures BitLocker is off and stays off on clones
-    12. Sets UK regional/time settings
-    13. Applies CE+/ISO 27001 baseline hardening
-    14. Applies VDI/RDSH performance optimisations (incl. default-profile UI settings)
-    15. Session-host QoL: no Server Manager at logon, temp/WU cache cleared
-    16. Writes the sysprep unattend.xml, then reboots into stage 2
+    3. Detects VMware platform (via BIOS/SMBIOS) and installs/upgrades VMware Tools if out of date
+    4. Removes Windows Defender (Sentinel EDR is the AV/EDR on these hosts)
+    5. Sweeps unprovisioned appx packages (sysprep blockers)
+    6. Ensures BitLocker is off and stays off on clones
+    7. Sets UK regional/time settings
+    8. Applies CE+/ISO 27001 baseline hardening
+    9. Applies Server VM performance tuning (infrastructure subset, no desktop UI tweaks)
+    10. Server QoL: no Server Manager at logon, temp/WU cache cleared
+    11. Writes the sysprep unattend.xml, then reboots into stage 2
     Stage 2 (-Resume, started automatically after the reboot):
-    17. Installs the Remote Desktop WebRTC redirector
-    18. Re-sweeps appx, checks BitLocker, reminds you to enrol Sentinel + verify
-        Office/Teams, then prompts before sysprep /generalize
+    12. Re-sweeps appx, checks BitLocker, reminds you to enrol Sentinel, then
+        prompts before sysprep /generalize
 
 .NOTES
-    Run elevated:  Set-ExecutionPolicy Bypass -Scope Process -Force; .\Prep-WS2025-RDSH.ps1
+    Run elevated:  Set-ExecutionPolicy Bypass -Scope Process -Force; .\Prep-WS2025-Server.ps1
     Windows Defender is fully removed, not just disabled - there is NO AV on the box until
     Sentinel is installed and enrolled. Deploy/enrol Sentinel immediately after sysprep/clone,
     before the host goes into service.
     Each stage is logged to C:\ArcLogs\GoldImagePrep\ (transcript, timestamped per run).
     If a step fails, the script stops, closes the log and shows the error. Fix the
     cause and run it again - work already done is skipped.
-    7-Zip and SumatraPDF install via winget so they always pull the current published
-    version; Office, Teams, WebRTC and FSLogix come from Microsoft's evergreen links.
-    RDS licensing mode/server is intentionally NOT set here - do it via GPO on the clones,
-    or uncomment the registry block in the session-host tweaks section.
     IN-PLACE MODE (-InPlace, or answer I to the first question): the same
-    role, installs, Defender removal, hardening and tuning, but no appx sweep,
-    no BitLocker decrypt or device-encryption block, no unattend.xml and no
+    installs, Defender removal, hardening and tuning, but no appx sweep, no
+    BitLocker decrypt or device-encryption block, no unattend.xml and no
     sysprep. The computer name and domain join are saved (join password
-    DPAPI-encrypted) for stage 2, which installs the WebRTC redirector,
-    reminds you to enrol Sentinel + verify Office/Teams, then renames/joins
-    this machine with Add-Computer and offers the final reboot.
-    Engineer guide: gold-image/docs/GoldImage-Confluence-Guide.md (Confluence:
+    DPAPI-encrypted) for stage 2, which reminds you to enrol Sentinel, then
+    renames/joins this machine with Add-Computer and offers the final reboot.
+    Engineer guide: windows-build/docs/GoldImage-Confluence-Guide.md (Confluence:
     "Windows build standard: gold image or in place").
 #>
 
 #Requires -RunAsAdministrator
 param(
-    [switch]$Resume,   # -Resume = stage 2 (post-reboot): WebRTC redirector, re-sweep appx, then prompt + sysprep
+    [switch]$Resume,   # -Resume = stage 2 (post-reboot): re-sweep appx, then prompt + sysprep
     [switch]$InPlace   # -InPlace = deploy THIS machine (no sysprep); skips the "gold image or in place?" question
 )
 # Build mode. Script-scoped so the stage-2 resume task can pass it on.
@@ -110,26 +102,14 @@ $ScriptVersion = '1.8.0-dev'
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference    = 'SilentlyContinue'
-$Work = "$env:TEMP\RDSHPrep"
+$Work = "$env:TEMP\WS2025ServerPrep"
 New-Item -ItemType Directory -Path $Work -Force | Out-Null
 
 # Pin the process's actual working directory to $Work. Running via `irm | iex`
 # (piped, no backing script file) can leave the inherited working directory
-# invalid, which breaks any native exe launch (Start-Process, or a bare
-# call like `winget install ...`) with "the directory name is invalid".
+# invalid, which breaks any native exe launch with "the directory name is invalid".
 Set-Location -Path $Work
 [Environment]::CurrentDirectory = $Work
-
-# Shared helper - checks the Uninstall registry (both native and WOW6432Node
-# views) for a product already installed, so install steps below can skip
-# work that's already done instead of always re-downloading/re-running.
-function Test-InstalledProduct {
-    param([string]$NameLike)
-    $paths = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*',
-             'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*'
-    return [bool](Get-ItemProperty -Path $paths -ErrorAction SilentlyContinue |
-        Where-Object { $_.DisplayName -like $NameLike } | Select-Object -First 1)
-}
 
 # Shared helper - some HKLM keys (especially under \Policies) can have ACLs
 # tightened past what -ErrorAction SilentlyContinue on Set-ItemProperty catches
@@ -149,9 +129,9 @@ function Set-RegistryValue {
 }
 
 # Shared helper - Start-Process -Wait blocks silently until the child exits, which
-# looks identical to a hang during multi-minute silent installs (VMware Tools, Teams
-# bootstrapper, WebRTC redirector, FSLogix). Poll with a heartbeat instead so a slow
-# but healthy install doesn't get mistaken for a stuck one.
+# looks identical to a hang during a multi-minute silent install (e.g. VMware Tools).
+# Poll with a heartbeat instead so a slow but healthy install doesn't get mistaken
+# for a stuck one.
 function Start-ProcessWithHeartbeat {
     param([string]$FilePath, $ArgumentList, [string]$Label, [int]$HeartbeatSec = 30)
     $proc = Start-Process -FilePath $FilePath -ArgumentList $ArgumentList -PassThru -NoNewWindow -WorkingDirectory $Work
@@ -220,11 +200,11 @@ function ConvertTo-PSStringLiteral {
 
 # ---------------------------------------------------------------
 # Two-stage build support. Stage 1 (default) installs/configures and writes
-# the answer file, then sets a temporary auto-logon and reboots (the reboot
-# the RDSH role + Defender removal already require). A one-time logon-triggered
-# scheduled task relaunches this script as stage 2 (-Resume), which re-sweeps
-# appx and prompts before syspreping. Requires the download-and-run invocation
-# (a real script file on disk) - it cannot resume an `irm | iex` piped run.
+# the answer file, then sets a temporary auto-logon and reboots (the reboot the
+# Defender removal already requires). A one-time logon-triggered scheduled task
+# relaunches this script as stage 2 (-Resume), which re-sweeps appx and prompts
+# before syspreping. Requires the download-and-run invocation (a real script
+# file on disk) - it cannot resume an `irm | iex` piped run.
 # ---------------------------------------------------------------
 $ResumeTaskName = "ArcGoldImageResume"
 $WinlogonKey    = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon"
@@ -345,30 +325,6 @@ function Invoke-InPlaceRenameJoin {
     return $false
 }
 
-function Install-WebRtcRedirector {
-    # Remote Desktop WebRTC Redirector Service - enables Teams media optimisation
-    # for sessions connected via AVD/W365. Harmless but inert on plain RDS; remove
-    # the stage-2 call if these hosts will never be AVD session hosts. Runs in
-    # stage 2 because on a fresh build its service can't start until stage 1's
-    # reboot has happened: the MSI fails with error 1920 and rolls back (seen on
-    # both W11 25H2 and WS2025 RDSH). Optional, so a failure warns instead of
-    # stopping before the sysprep prompt.
-    Write-Host "== Installing Remote Desktop WebRTC Redirector ==" -ForegroundColor Cyan
-    if (Test-InstalledProduct -NameLike "Remote Desktop WebRTC Redirector Service*") {
-        Write-Host "  WebRTC Redirector Service already installed - skipping." -ForegroundColor Green
-        return
-    }
-    try {
-        $rtc = "$Work\webrtc.msi"
-        Invoke-WebRequest -Uri "https://aka.ms/msrdcwebrtcsvc/msi" -OutFile $rtc
-        $code = Start-ProcessWithHeartbeat -FilePath msiexec -ArgumentList "/i `"$rtc`" /qn /norestart" -Label "WebRTC Redirector install"
-        Write-InstallResult -ExitCode $code -Label "WebRTC Redirector install"
-        Remove-Item $rtc -Force -ErrorAction SilentlyContinue
-    } catch {
-        Write-Warning "WebRTC Redirector install failed - $($_.Exception.Message). Install it manually before sysprep if these hosts need Teams media optimisation."
-    }
-}
-
 # ---------------------------------------------------------------
 # Transcript logging - full run output captured for troubleshooting
 # failed image builds. trap closes the transcript and then stops the run
@@ -378,17 +334,16 @@ function Install-WebRtcRedirector {
 # ---------------------------------------------------------------
 $LogDir  = "$env:SystemDrive\ArcLogs\GoldImagePrep"
 New-Item -ItemType Directory -Path $LogDir -Force | Out-Null
-$LogFile = Join-Path $LogDir ("Prep-WS2025-RDSH_{0}.log" -f (Get-Date -Format "yyyyMMdd-HHmmss"))
+$LogFile = Join-Path $LogDir ("Prep-WS2025-Server_{0}.log" -f (Get-Date -Format "yyyyMMdd-HHmmss"))
 Start-Transcript -Path $LogFile -Append | Out-Null
 # (try/catch, not -ErrorAction: "not transcribing" throws regardless of it.)
 trap { try { Stop-Transcript | Out-Null } catch {}; break }
 Write-Host "Logging this run to $LogFile" -ForegroundColor DarkGray
-Write-Host ("Prep-WS2025-RDSH.ps1  v{0}" -f $ScriptVersion) -ForegroundColor Cyan
+Write-Host ("Prep-WS2025-Server.ps1  v{0}" -f $ScriptVersion) -ForegroundColor Cyan
 
 # ---------------------------------------------------------------
 # STAGE 2 (-Resume): runs after the stage-1 reboot, relaunched by the one-time
-# scheduled task. Tears down the stage-1->2 handoff, installs the WebRTC
-# redirector (it needs the stage-1 reboot first), re-sweeps appx, checks
+# scheduled task. Tears down the stage-1->2 handoff, re-sweeps appx, checks
 # BitLocker, reminds about Sentinel enrolment, then prompts before generalising.
 # Returns before the stage-1 body below, so install/config steps don't rerun.
 # ---------------------------------------------------------------
@@ -397,20 +352,17 @@ if ($Resume) {
     Clear-TemplateAutoLogon
     Write-Host "== Resuming (stage 2) after reboot ==" -ForegroundColor Cyan
 
-    Install-WebRtcRedirector
-
     # A manual "-Resume" re-run that forgot -InPlace is still in place if
     # stage 1 left its settings file (a gold-image stage 1 deletes any stale one).
     if (-not $DeployInPlace -and (Test-Path $InPlaceStateFile)) { $DeployInPlace = $true }
 
     if ($DeployInPlace) {
         # In place: no appx sweep, BitLocker check or sysprep - those only
-        # exist to make an image generalise. Remind about what's left, then do
+        # exist to make an image generalise. Remind about Sentinel, then do
         # the rename/join stage 1 asked for, then the final reboot.
         Write-Host "  in-place deploy: no sysprep." -ForegroundColor Cyan
-        Write-Host "`n*** BEFORE THIS MACHINE GOES INTO SERVICE ***" -ForegroundColor Yellow
-        Write-Host "  - Windows Defender was removed - install/enrol Sentinel (this machine has NO AV until then)." -ForegroundColor Yellow
-        Write-Host "  - Verify Office / Teams launch." -ForegroundColor Yellow
+        Write-Host "`n*** THIS MACHINE HAS NO AV ***" -ForegroundColor Yellow
+        Write-Host "  - Windows Defender was removed - install/enrol Sentinel before this machine goes into service." -ForegroundColor Yellow
 
         $state = $null
         if (Test-Path $InPlaceStateFile) {
@@ -431,8 +383,7 @@ if ($Resume) {
             }
             Write-Host "  Skipped. Reboot when ready - the new name/domain takes effect then." -ForegroundColor Yellow
         } else {
-            Write-Host "`
-Build complete - no rename or domain join to finish, no reboot needed." -ForegroundColor Green
+            Write-Host "`nBuild complete - no rename or domain join to finish, no reboot needed." -ForegroundColor Green
         }
         Stop-Transcript | Out-Null
         return
@@ -450,9 +401,8 @@ Build complete - no rename or domain join to finish, no reboot needed." -Foregro
     }
 
     Write-Host "`n*** BEFORE YOU SYSPREP ***" -ForegroundColor Yellow
-    Write-Host "  - Windows Defender was removed - install/enrol Sentinel now if this image needs EDR before it serves users." -ForegroundColor Yellow
-    Write-Host "  - Verify Office / Teams launch." -ForegroundColor Yellow
-    Write-Host "  (You can do those in another window - this prompt will wait.)" -ForegroundColor DarkGray
+    Write-Host "  - Windows Defender was removed - install/enrol Sentinel now if this image needs EDR before it serves production traffic." -ForegroundColor Yellow
+    Write-Host "  (You can do that in another window - this prompt will wait.)" -ForegroundColor DarkGray
     Write-Host "`nReady to generalise. This will run:" -ForegroundColor Green
     Write-Host "  C:\Windows\System32\Sysprep\sysprep.exe /oobe /generalize /shutdown /unattend:C:\Windows\Panther\unattend.xml" -ForegroundColor Green
     $go = Read-Host "Run sysprep /generalize /shutdown now? (y/N)"
@@ -624,7 +574,7 @@ if ($DeployInPlace) {
         Export-Clixml -Path $InPlaceStateFile -Force
     $joinCred = $null; $DomainJoinPasswordPlain = $null
 } else {
-    $NamePrefix = (Read-Host "  Computer name prefix, e.g. XXX-RDS (blank = fully random Windows-generated name)").Trim()
+    $NamePrefix = (Read-Host "  Computer name prefix, e.g. XXX-SRV (blank = fully random Windows-generated name)").Trim()
     if ($NamePrefix) {
         $maxPrefixLen = 15 - 1 - 6   # 15-char NetBIOS limit, minus "-" separator and a 6-char random suffix
         if ($NamePrefix.Length -gt $maxPrefixLen) {
@@ -638,18 +588,7 @@ if ($DeployInPlace) {
 }
 
 # ---------------------------------------------------------------
-# 2. RD Session Host role
-# ---------------------------------------------------------------
-Write-Host "== Installing RD Session Host role ==" -ForegroundColor Cyan
-if ((Get-WindowsFeature RDS-RD-Server).Installed) {
-    Write-Host "  role already installed - skipping."
-} else {
-    $feat = Install-WindowsFeature RDS-RD-Server -IncludeManagementTools
-    Write-Host "  role installed. Restart needed: $($feat.RestartNeeded)"
-}
-
-# ---------------------------------------------------------------
-# 3. VMware platform check - detected via BIOS/SMBIOS-reported
+# 2. VMware platform check - detected via BIOS/SMBIOS-reported
 #    manufacturer (the same data the hypervisor presents to the guest
 #    that Win32_ComputerSystem/Win32_BIOS read). Compares the installed
 #    version against the current version on VMware's public package feed
@@ -708,7 +647,7 @@ if ($biosMfr -match 'VMware') {
 }
 
 # ---------------------------------------------------------------
-# 4. Remove Windows Defender - Sentinel is the AV/EDR for these hosts,
+# 3. Remove Windows Defender - Sentinel is the AV/EDR for these hosts,
 #    and running both simultaneously causes conflicts. Uninstalling the
 #    feature (rather than just disabling it) leaves NO AV on the box
 #    until Sentinel is deployed - enrol Sentinel immediately after
@@ -724,172 +663,14 @@ if ((Get-WindowsFeature Windows-Defender).Installed) {
 }
 
 # ---------------------------------------------------------------
-# 5. Microsoft 365 Apps via ODT (Shared Computer Licensing = required on RDSH)
-# ---------------------------------------------------------------
-Write-Host "== Installing Microsoft 365 Apps ==" -ForegroundColor Cyan
-
-$cfg      = "HKLM:\SOFTWARE\Microsoft\Office\ClickToRun\Configuration"
-$existing = Get-ItemProperty -Path $cfg -ErrorAction SilentlyContinue
-if ($existing -and $existing.ProductReleaseIds -match 'O365ProPlusRetail') {
-    Write-Host "  Microsoft 365 Apps already installed (version $($existing.VersionToReport)) - skipping (Click-to-Run keeps itself updated)." -ForegroundColor Green
-} else {
-    @"
-<Configuration>
-  <Add OfficeClientEdition="64" Channel="MonthlyEnterprise">
-    <Product ID="O365ProPlusRetail">
-      <Language ID="en-gb" />
-      <ExcludeApp ID="Groove" />
-      <ExcludeApp ID="Lync" />
-      <ExcludeApp ID="OneDrive" />
-    </Product>
-  </Add>
-  <Property Name="SharedComputerLicensing" Value="1" />
-  <Property Name="FORCEAPPSHUTDOWN" Value="TRUE" />
-  <Property Name="AUTOACTIVATE" Value="0" />
-  <Updates Enabled="TRUE" />
-  <Display Level="None" AcceptEULA="TRUE" />
-</Configuration>
-"@ | Set-Content "$Work\office.xml" -Encoding UTF8
-
-    $odt = "$Work\odt.exe"
-    Invoke-WebRequest -Uri "https://officecdn.microsoft.com/pr/wsus/setup.exe" -OutFile $odt
-    # ODT's setup.exe doesn't reliably exit - launch it and poll Click-to-Run's
-    # registry instead. ProductReleaseIds is the completion signal; VersionToReport
-    # is NOT - it appears partway through the install, and treating it as done let
-    # the stage-1 reboot cut Office off mid-install.
-    Start-Process $odt -ArgumentList "/configure `"$Work\office.xml`"" -NoNewWindow -WorkingDirectory $Work
-    $deadline = (Get-Date).AddMinutes(40)
-    do {
-        Start-Sleep -Seconds 20
-        $c2r = Get-ItemProperty -Path $cfg -ErrorAction SilentlyContinue
-        Write-Host "  waiting for Office install to complete..."
-    } until ($c2r.ProductReleaseIds -match 'O365ProPlusRetail' -or (Get-Date) -gt $deadline)
-    $ver = if ($c2r.ProductReleaseIds -match 'O365ProPlusRetail') { $c2r.VersionToReport }
-    if ($ver) { Write-Host "  Office $ver installed." -ForegroundColor Green }
-    else      { Write-Warning "Timed out after 40 min waiting for Office to finish - the stage-1 reboot may cut it off. Check the Click-to-Run log in C:\Windows\Temp and verify Office before sysprep; continuing anyway." }
-    Get-Process -Name odt, setup -ErrorAction SilentlyContinue |
-        Where-Object { $_.Path -like "$Work*" } |
-        Stop-Process -Force -ErrorAction SilentlyContinue
-}
-
-# ---------------------------------------------------------------
-# 6. New Teams (machine-wide, VDI optimised)
-# ---------------------------------------------------------------
-Write-Host "== Installing Teams (new) ==" -ForegroundColor Cyan
-
-Set-RegistryValue -Path "HKLM:\SOFTWARE\Microsoft\Teams" -Name "IsWVDEnvironment" -Value 1
-
-if (Get-AppxProvisionedPackage -Online | Where-Object DisplayName -eq 'MSTeams') {
-    Write-Host "  Teams (new) already provisioned - skipping." -ForegroundColor Green
-} else {
-    $boot = "$Work\teamsbootstrapper.exe"
-    Invoke-WebRequest -Uri "https://go.microsoft.com/fwlink/?linkid=2243204" -OutFile $boot
-    $code = Start-ProcessWithHeartbeat -FilePath $boot -ArgumentList "-p" -Label "Teams bootstrapper"
-    Write-InstallResult -ExitCode $code -Label "Teams provisioning"
-}
-
-# Remote Desktop WebRTC Redirector Service: installed in STAGE 2, after the
-# reboot (see Install-WebRtcRedirector). Its MSI starts the RDWebRTCSvc service,
-# which fails here on a fresh build (error 1920, install rolled back) until the
-# stage-1 reboot has happened.
-
-# ---------------------------------------------------------------
-# 7. Common third-party apps via winget - no hardcoded download URLs
-#    to go stale, winget always resolves the current published
-#    version. Requires winget (App Installer) on the image; if it's
-#    missing this just warns and skips rather than guessing a URL.
-# ---------------------------------------------------------------
-Write-Host "== Installing common apps (7-Zip, SumatraPDF) ==" -ForegroundColor Cyan
-
-function Test-WingetInstalled {
-    param([string]$Id)
-    # try/catch: under 'Stop', winget's stderr throws despite 2>$null. Treat
-    # that as "not installed" and let Install-WingetApp attempt the install.
-    try { $result = winget list --id $Id -e --accept-source-agreements 2>$null } catch { return $false }
-    return ($LASTEXITCODE -eq 0) -and ($result -match [regex]::Escape($Id))
-}
-
-function Install-WingetApp {
-    param([string]$Id, [string]$Name, [int]$TimeoutSec = 300, [int]$HeartbeatSec = 30)
-    if (Test-WingetInstalled -Id $Id) {
-        Write-Host "  $Name already installed - skipping." -ForegroundColor Green
-        return
-    }
-    Write-Host "  installing $Name ($Id)..."
-    $proc = Start-Process winget -ArgumentList @(
-        "install", "--id", $Id, "-e", "--silent",
-        "--accept-package-agreements", "--accept-source-agreements", "--disable-interactivity"
-    ) -PassThru -WindowStyle Hidden -WorkingDirectory $Work
-    $null = $proc.Handle   # cache the handle now, or PS 5.1 returns a null ExitCode
-
-    $elapsed = 0
-    while (-not $proc.HasExited -and $elapsed -lt $TimeoutSec) {
-        if ($proc.WaitForExit($HeartbeatSec * 1000)) { break }
-        $elapsed += $HeartbeatSec
-        if ($elapsed -lt $TimeoutSec) { Write-Host "  still installing $Name... (${elapsed}s elapsed)" }
-    }
-
-    if (-not $proc.HasExited) {
-        # Some winget packages (Foxit.FoxitReader in particular - see
-        # microsoft/winget-pkgs #10072 and #364274) hang indefinitely mid-install
-        # with no CPU or network activity, stuck behind a hidden installer dialog
-        # that never surfaces under --disable-interactivity. Kill the whole process
-        # tree and move on rather than blocking the rest of image prep forever.
-        Write-Warning "$Name install via winget did not finish within $TimeoutSec s - likely hung (known issue with some winget packages, e.g. Foxit.FoxitReader). Killed it and continuing; install manually if needed."
-        Start-Process taskkill -ArgumentList "/PID", $proc.Id, "/T", "/F" -Wait -NoNewWindow -WorkingDirectory $Work | Out-Null
-        return
-    }
-
-    if ($proc.ExitCode -eq 0) { Write-Host "  $Name installed." -ForegroundColor Green }
-    else { Write-Warning "$Name install via winget exited with code $($proc.ExitCode) - verify manually." }
-}
-
-if (Get-Command winget -ErrorAction SilentlyContinue) {
-    Install-WingetApp -Id "7zip.7zip" -Name "7-Zip"
-    Install-WingetApp -Id "SumatraPDF.SumatraPDF" -Name "SumatraPDF"
-} else {
-    Write-Warning "winget not found on this image - skipping 7-Zip/SumatraPDF install. Install manually or add winget (App Installer) to the base image first."
-}
-
-# ---------------------------------------------------------------
-# 8. FSLogix agent (profile containers for non-persistent multi-session)
-#    Agent installs here; POINT IT AT YOUR PROFILE SHARE before go-live
-#    (uncomment and set VHDLocations below, or push via GPO/ADMX).
-# ---------------------------------------------------------------
-Write-Host "== Installing FSLogix ==" -ForegroundColor Cyan
-
-if (Test-InstalledProduct -NameLike "Microsoft FSLogix Apps*") {
-    Write-Host "  FSLogix already installed - skipping." -ForegroundColor Green
-} else {
-    $fsl = "$Work\fslogix.zip"
-    Invoke-WebRequest -Uri "https://aka.ms/fslogix_download" -OutFile $fsl
-    Expand-Archive $fsl -DestinationPath "$Work\fslogix" -Force
-    $fslSetup = Get-ChildItem "$Work\fslogix" -Recurse -Filter "FSLogixAppsSetup.exe" |
-        Where-Object FullName -like "*x64*" | Select-Object -First 1
-    $code = Start-ProcessWithHeartbeat -FilePath $fslSetup.FullName -ArgumentList "/install /quiet /norestart" -Label "FSLogix agent install"
-    Write-InstallResult -ExitCode $code -Label "FSLogix agent install"
-}
-
-# --- FSLogix profile container config (EDIT ME, then uncomment) ---
-# $fslKey = "HKLM:\SOFTWARE\FSLogix\Profiles"
-# New-Item -Path $fslKey -Force | Out-Null
-# Set-ItemProperty $fslKey -Name "Enabled"              -Value 1 -Type DWord
-# Set-ItemProperty $fslKey -Name "VHDLocations"         -Value "\\SERVER\Profiles$" -Type MultiString
-# Set-ItemProperty $fslKey -Name "SizeInMBs"            -Value 30720 -Type DWord          # 30GB per your standard
-# Set-ItemProperty $fslKey -Name "IsDynamic"            -Value 1 -Type DWord
-# Set-ItemProperty $fslKey -Name "VolumeType"           -Value "VHDX" -Type String
-# Set-ItemProperty $fslKey -Name "DeleteLocalProfileWhenVHDShouldApply" -Value 1 -Type DWord
-# Set-ItemProperty $fslKey -Name "FlipFlopProfileDirectoryName"         -Value 1 -Type DWord
-
-# ---------------------------------------------------------------
-# 9. Sysprep-readiness sweep: remove appx installed for a user but
+# 4. Sysprep-readiness sweep: remove appx installed for a user but
 #    not provisioned for all users (classic sysprep validation failure).
 #    Gold image only - in place there is no sysprep to fail.
 # ---------------------------------------------------------------
 if (-not $DeployInPlace) { Invoke-AppxSweep }
 
 # ---------------------------------------------------------------
-# 10. BitLocker: ensure decrypted, prevent device encryption on clones
+# 5. BitLocker: ensure decrypted, prevent device encryption on clones
 # ---------------------------------------------------------------
 Write-Host "== Checking BitLocker ==" -ForegroundColor Cyan
 
@@ -922,8 +703,8 @@ if ($DeployInPlace) {
 }
 
 # ---------------------------------------------------------------
-# 11. UK regional and time settings (applied to system, welcome screen,
-#     and the default profile so every clone/new user inherits them)
+# 6. UK regional and time settings (applied to system, welcome screen,
+#    and the default profile so every clone/new user inherits them)
 # ---------------------------------------------------------------
 Write-Host "== Setting UK regional/time settings ==" -ForegroundColor Cyan
 
@@ -939,15 +720,15 @@ Copy-UserInternationalSettingsToSystem -WelcomeScreen $true -NewUser $true
 # Skip the "Choose privacy settings" screen on every future new user's first
 # sign-in - a machine-wide policy, so unlike the sysprep unattend.xml (which
 # only covers this image's own first boot) this keeps working for every user
-# who ever logs into a session host cloned from this image.
+# who ever logs into a clone made from this image.
 Set-RegistryValue -Path "HKLM:\SOFTWARE\Policies\Microsoft\Windows\OOBE" -Name "DisablePrivacyExperience" -Value 1
 
 # ---------------------------------------------------------------
-# 12. CE+ / ISO 27001 baseline hardening - image-safe defaults.
-#     Domain GPO will override any of these on joined machines,
-#     which is fine; these are the floor, not the ceiling.
-#     NOTE: TLS 1.0/1.1 disable is the only item with app-compat risk
-#     (ancient LOB apps) - remove that block for a legacy-app image.
+# 7. CE+ / ISO 27001 baseline hardening - image-safe defaults.
+#    Domain GPO will override any of these on joined machines,
+#    which is fine; these are the floor, not the ceiling.
+#    NOTE: TLS 1.0/1.1 disable is the only item with app-compat risk
+#    (ancient LOB apps) - remove that block for a legacy-app image.
 # ---------------------------------------------------------------
 Write-Host "== Applying CE+/ISO 27001 baseline hardening ==" -ForegroundColor Cyan
 
@@ -1008,13 +789,13 @@ Set-RegistryValue -Path $sys -Name "ConsentPromptBehaviorAdmin" -Value 5
 Set-RegistryValue -Path $sys -Name "PromptOnSecureDesktop" -Value 1
 Set-RegistryValue -Path $sys -Name "InactivityTimeoutSecs" -Value 900
 
-# Enable Remote Desktop - the standard LAN remote-admin path, and the whole point
-# of a session-host image. fDenyTSConnections=0 is the "Allow remote connections to
-# this computer" switch; then open the Remote Desktop firewall group so the listener
-# is actually reachable. The group is enabled by its locale-independent resource
-# string (@FirewallAPI.dll,-28752) rather than the English "Remote Desktop" display
-# name, so it works on any OS language. NLA/TLS/high-encryption are enforced
-# immediately below, so remote access is on but hardened.
+# Enable Remote Desktop - the standard LAN remote-admin path. fDenyTSConnections=0
+# is the "Allow remote connections to this computer" switch; then open the Remote
+# Desktop firewall group so the listener is actually reachable. The group is
+# enabled by its locale-independent resource string (@FirewallAPI.dll,-28752)
+# rather than the English "Remote Desktop" display name, so it works on any OS
+# language. NLA/TLS/high-encryption are enforced immediately below, so remote
+# access is on but hardened.
 Set-RegistryValue -Path "HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server" -Name "fDenyTSConnections" -Value 0
 try {
     Enable-NetFirewallRule -Group "@FirewallAPI.dll,-28752" -ErrorAction Stop
@@ -1023,7 +804,7 @@ try {
     Write-Warning "  Could not open the Remote Desktop firewall rules - $($_.Exception.Message). Enable manually if RDP access is needed."
 }
 
-# RDP: require NLA, TLS security layer, high encryption
+# RDP: require NLA, TLS security layer, high encryption (for admin RDP access)
 $rdp = "HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp"
 Set-RegistryValue -Path $rdp -Name "UserAuthentication" -Value 1
 Set-RegistryValue -Path $rdp -Name "SecurityLayer" -Value 2
@@ -1037,17 +818,16 @@ net accounts /lockoutthreshold:10 /lockoutduration:15 /lockoutwindow:15 | Out-Nu
 try { net user Guest /active:no 2>$null | Out-Null } catch { Write-Host "  no account named Guest - skipping." }
 
 # ---------------------------------------------------------------
-# VDI/RDSH performance optimisations - the OS-level tuning the vendor optimisers
-# (Omnissa OSOT, Citrix Optimizer, Microsoft VDOT/WDOT) apply: trim background
-# work that wastes shared-host CPU/IO, and disable the visual effects that cost
-# the most over a remote display protocol. Deliberately conservative: Windows
-# Search, OneDrive, Print Spooler, Windows Update (UsoSvc), CDPSvc and Themes are
-# LEFT ON so the Office/Teams/FSLogix/OneDrive stack keeps working - those are the
-# classic "optimisations" that backfire. Per-user settings are written to the
-# DEFAULT profile so every clone/new user (incl. a fresh FSLogix container)
-# inherits them.
+# Server VM performance tuning - the infrastructure-level subset of what the VDI
+# optimisers (Omnissa OSOT, Citrix Optimizer, Microsoft VDOT/WDOT) apply: trim
+# background work that wastes host CPU/IO on a virtualised server. The
+# interactive-desktop visual-effects tweaks those tools also apply are NOT
+# included here - they belong on the W11 VDI and RDSH session-host scripts; a
+# general server has few interactive users and Server already runs minimal visual
+# effects by default. Deliberately conservative: Windows Search, Print Spooler,
+# Windows Update (UsoSvc), CDPSvc and Themes are LEFT ON.
 # ---------------------------------------------------------------
-Write-Host "== Applying VDI/RDSH performance optimisations ==" -ForegroundColor Cyan
+Write-Host "== Applying Server VM performance tuning ==" -ForegroundColor Cyan
 
 # Power: high performance, no hibernation - a VM has no business power-saving,
 # and hiberfil.sys just bloats the clone source.
@@ -1084,52 +864,19 @@ Disable-VDIServices
 # Faster logon: skip the first-sign-in animation (machine policy, all users).
 Set-RegistryValue -Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System" -Name "EnableFirstLogonAnimation" -Value 0
 
-# NIC: stop Windows powering the adapter down (avoids session blips on VDI).
+# NIC: stop Windows powering the network adapter down on the VM.
 Get-NetAdapter -Physical -ErrorAction SilentlyContinue |
     ForEach-Object { Disable-NetAdapterPowerManagement -Name $_.Name -ErrorAction SilentlyContinue }
 
-# Per-user UI settings written to the DEFAULT profile so every future user on a
-# clone (incl. a fresh FSLogix container, which seeds from the default profile)
-# inherits them. The PRIMARY win is transparency off - the effect that costs the
-# most bandwidth/latency over a remote display protocol, and it reliably persists.
-# The Performance-Options animation values (VisualFXSetting=3 custom to keep
-# drop-shadows, MinAnimate, TaskbarAnimations) are cheap best-effort.
-# NOTE: we deliberately do NOT try to preset the Accessibility "Animation effects"
-# master toggle. It's backed by UserPreferencesMask, which Windows RE-INITIALISES
-# at each new profile's first logon (an OS-managed/SPI-backed value, same class as
-# SysMain) - seeding it in the default profile does not hold, confirmed on a real
-# fresh FSLogix profile. The residual gain is marginal and would need a per-user
-# logon script / Active Setup to enforce - not worth it.
-$defaultHive = "$env:SystemDrive\Users\Default\NTUSER.DAT"
-$mount = "ArcDefaultUser"
-& reg.exe load "HKLM\$mount" $defaultHive | Out-Null
-if ($LASTEXITCODE -eq 0) {
-    # Write these with reg.exe (write-through) NOT the PS registry provider: the
-    # provider caches key handles, which both blocks the unload and can leave
-    # the edits unflushed to NTUSER.DAT - a silent no-op that still looks fine
-    # on the template but never reaches the clone. reg.exe flushes on exit, so
-    # the settings actually persist into the default profile and the unload is
-    # clean (no [gc]::Collect() dance needed).
-    $vfx = "HKLM\$mount\Software\Microsoft\Windows\CurrentVersion\Explorer\VisualEffects"
-    $adv = "HKLM\$mount\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced"
-    $per = "HKLM\$mount\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"
-    $ser = "HKLM\$mount\Software\Microsoft\Windows\CurrentVersion\Explorer\Serialize"
-    $wmx = "HKLM\$mount\Control Panel\Desktop\WindowMetrics"
-    & reg.exe add $per /v EnableTransparency /t REG_DWORD /d 0 /f | Out-Null   # primary win - persists reliably
-    & reg.exe add $vfx /v VisualFXSetting    /t REG_DWORD /d 3 /f | Out-Null   # 3 = Custom (keeps drop-shadows/borders)
-    & reg.exe add $wmx /v MinAnimate         /t REG_SZ    /d 0 /f | Out-Null
-    & reg.exe add $adv /v TaskbarAnimations  /t REG_DWORD /d 0 /f | Out-Null
-    & reg.exe add $ser /v StartupDelayInMSec /t REG_DWORD /d 0 /f | Out-Null
-    & reg.exe unload "HKLM\$mount" | Out-Null
-    if ($LASTEXITCODE -ne 0) { Write-Warning "  default user hive did not unload cleanly - it will release on reboot." }
-} else {
-    Write-Warning "  could not load the default user hive ($defaultHive) - per-user UI optimisations skipped."
-}
+# NB: the per-user interactive-desktop visual-effects block (transparency/
+# animations written to the default profile) is intentionally omitted on the
+# general server template - see the step header above. It lives in the W11 VDI
+# and RDSH scripts, which are the interactive multi-session images.
 
 # ---------------------------------------------------------------
-# 13. Session-host QoL + cleanup
+# 8. Server QoL + cleanup
 # ---------------------------------------------------------------
-Write-Host "== Session host tweaks and cleanup ==" -ForegroundColor Cyan
+Write-Host "== Server tweaks and cleanup ==" -ForegroundColor Cyan
 
 # Don't launch Server Manager for every user at logon
 Get-ScheduledTask -TaskName ServerManager -ErrorAction SilentlyContinue | Disable-ScheduledTask | Out-Null
@@ -1141,51 +888,45 @@ Get-ChildItem $env:TEMP, "C:\Windows\Temp", "C:\Windows\SoftwareDistribution\Dow
     Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
 Start-Service wuauserv -ErrorAction SilentlyContinue
 
-# --- RDS licensing (normally set via GPO on clones; uncomment to bake in) ---
-# $rcm = "HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\RCM\Licensing Core"
-# Set-ItemProperty $rcm -Name "LicensingMode" -Value 4 -Type DWord   # 4 = Per User
-# New-Item "HKLM:\SYSTEM\CurrentControlSet\Services\TermService\Parameters\LicenseServers" -Force | Out-Null
-# Set-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Services\TermService\Parameters\LicenseServers" -Name "SpecifiedLicenseServers" -Value "LICSERVER.domain.local" -Type MultiString
-
 # ---------------------------------------------------------------
-# 14. Sysprep answer file - skips the entire OOBE (region, keyboard,
-#     EULA, account creation, privacy screens). Clones boot straight
-#     to the sign-in screen with the accounts baked into the image.
-#     NOTE: if the image was built from a US ISO, change UILanguage
-#     to en-US (display language can't be set to a pack that isn't
-#     installed); everything else stays en-GB.
+# 9. Sysprep answer file - skips the entire OOBE (region, keyboard,
+#    EULA, account creation, privacy screens). Clones boot straight
+#    to the sign-in screen with the accounts baked into the image.
+#    NOTE: if the image was built from a US ISO, change UILanguage
+#    to en-US (display language can't be set to a pack that isn't
+#    installed); everything else stays en-GB.
 #
-#     Windows Server's OOBE catalog doesn't have client-only elements like
-#     HideLocalAccountScreen/HideOnlineAccountScreens/HideWirelessSetupInOOBE/
-#     EnableFirstLogonAnimation - including them causes a hard "component or
-#     setting does not exist" parse error at boot, so the OOBE block below is
-#     deliberately trimmed to the Server-valid subset. NOTE: the legacy
-#     SkipMachineOOBE/SkipUserOOBE elements are ALSO invalid on modern Windows
-#     (Server 2022/2025 reject them with the same parse error) and were removed
-#     2026-07-16; OOBE is now bypassed purely by declaring the standing admin
-#     account below (a defined password auto-satisfies the Server password
-#     screen). So when a standing admin was
-#     set up in step 0, this declares that SAME account using the password
-#     you set there (never a randomly generated one - a random password
-#     nobody knows caused a real lockout the first time this was tried).
+#    Windows Server's OOBE catalog doesn't have client-only elements like
+#    HideLocalAccountScreen/HideOnlineAccountScreens/HideWirelessSetupInOOBE/
+#    EnableFirstLogonAnimation - including them causes a hard "component or
+#    setting does not exist" parse error at boot, so the OOBE block below is
+#    deliberately trimmed to the Server-valid subset. NOTE: the legacy
+#    SkipMachineOOBE/SkipUserOOBE elements are ALSO invalid on modern Windows
+#    (Server 2022/2025 reject them with the same parse error) and were removed
+#    2026-07-16; OOBE is now bypassed purely by declaring the standing admin
+#    account below (a defined password auto-satisfies the Server password
+#    screen). So when a standing admin was
+#    set up in step 0, this declares that SAME account using the password
+#    you set there (never a randomly generated one - a random password
+#    nobody knows caused a real lockout the first time this was tried).
 #
-#     If step 1 collected domain-join details and/or a naming prefix, a
-#     helper script is written to C:\Windows\Setup\Scripts\ArcDomainJoin.ps1
-#     (survives generalize/sysprep fine, same location Microsoft documents
-#     for SetupComplete.cmd) that computes its own random suffix at THAT
-#     clone's first boot - a static value here would collide across every
-#     clone made from this one generalized image - then renames the machine
-#     and/or joins the domain using Add-Computer's -NewName parameter, which
-#     does both in a single reboot. A second FirstLogonCommand just invokes
-#     it with "-File <path>" rather than embedding the script inline as a
-#     base64 blob, keeping the CommandLine short and the script itself
-#     readable on the clone for troubleshooting. It deletes itself when done;
-#     results are logged to C:\Windows\Temp\ArcDomainJoin.log on the clone.
+#    If step 1 collected domain-join details and/or a naming prefix, a
+#    helper script is written to C:\Windows\Setup\Scripts\ArcDomainJoin.ps1
+#    (survives generalize/sysprep fine, same location Microsoft documents
+#    for SetupComplete.cmd) that computes its own random suffix at THAT
+#    clone's first boot - a static value here would collide across every
+#    clone made from this one generalized image - then renames the machine
+#    and/or joins the domain using Add-Computer's -NewName parameter, which
+#    does both in a single reboot. A second FirstLogonCommand just invokes
+#    it with "-File <path>" rather than embedding the script inline as a
+#    base64 blob, keeping the CommandLine short and the script itself
+#    readable on the clone for troubleshooting. It deletes itself when done;
+#    results are logged to C:\Windows\Temp\ArcDomainJoin.log on the clone.
 #
-#     Whichever commands are present, Order 1 always deletes this answer
-#     file immediately after first boot, so no plaintext credential in it
-#     lingers on disk - but since you already know both passwords from when
-#     you typed them, that's just cleanup, not your only copy.
+#    Whichever commands are present, Order 1 always deletes this answer
+#    file immediately after first boot, so no plaintext credential in it
+#    lingers on disk - but since you already know both passwords from when
+#    you typed them, that's just cleanup, not your only copy.
 # ---------------------------------------------------------------
 # In place there is no sysprep, so no answer file: the name/domain join is
 # done by stage 2 on this machine instead. The block down to "end gold-image
@@ -1382,15 +1123,15 @@ Set-Location -Path $env:SystemDrive\
 Remove-Item $Work -Recurse -Force -ErrorAction SilentlyContinue
 
 if ($DeployInPlace) {
-    Write-Host "`nStage 1 complete (RDSH role, installs, Defender removal, hardening, tuning)." -ForegroundColor Green
+    Write-Host "`nStage 1 complete (installs, Defender removal, hardening, tuning)." -ForegroundColor Green
 } else {
-    Write-Host "`nStage 1 complete (RDSH role, installs, Defender removal, answer file, appx sweep, hardening)." -ForegroundColor Green
+    Write-Host "`nStage 1 complete (installs, Defender removal, answer file, appx sweep, hardening)." -ForegroundColor Green
 }
 $resumeReady = Register-GoldImageResume
 if ($resumeReady) {
     # Temporary one-shot auto-logon so the reboot resumes hands-free. Stage 2
-    # scrubs it before the sysprep prompt. This reboot is the one the RDSH role
-    # + Defender removal already require. Fall back to manual login if no admin.
+    # scrubs it before the sysprep prompt. This reboot is the one the Defender
+    # removal already requires. Fall back to manual login if there's no admin.
     if ($StandingAdminReady) {
         $alPw = [System.Net.NetworkCredential]::new('', $AdminPasswordSecure).Password
         Set-TemplateAutoLogon -User $AdminUser -PlainPassword $alPw
@@ -1400,23 +1141,23 @@ if ($resumeReady) {
         Write-Warning "No standing admin, so no auto-logon: after the reboot, log in manually to trigger stage 2."
     }
     if ($DeployInPlace) {
-        Write-Host "Stage 2 installs the WebRTC redirector, reminds you to enrol Sentinel + verify Office/Teams, then renames/joins this machine and offers the final reboot." -ForegroundColor Green
+        Write-Host "Stage 2 reminds you to enrol Sentinel, then renames/joins this machine and offers the final reboot." -ForegroundColor Green
         Write-Host "If stage 2 doesn't auto-start, run:  & '$PSCommandPath' -Resume -InPlace" -ForegroundColor DarkGray
     } else {
-        Write-Host "Stage 2 installs the WebRTC redirector, re-sweeps appx, checks BitLocker, reminds you to enrol Sentinel + verify Office/Teams, then prompts before syspreping." -ForegroundColor Green
+        Write-Host "Stage 2 re-sweeps appx, checks BitLocker, reminds you to enrol Sentinel, then prompts before syspreping." -ForegroundColor Green
         Write-Host "If stage 2 doesn't auto-start, run:  & '$PSCommandPath' -Resume" -ForegroundColor DarkGray
     }
-    Write-Host "`nRebooting in 15 seconds (required for the RDSH role + Defender removal). Press Ctrl+C to cancel..." -ForegroundColor Yellow
+    Write-Host "`nRebooting in 15 seconds (required for the Defender removal). Press Ctrl+C to cancel..." -ForegroundColor Yellow
     Stop-Transcript | Out-Null
     Start-Sleep -Seconds 15
     Restart-Computer -Force
 } else {
     if ($DeployInPlace) {
-        Write-Host "REBOOT this machine (required for RDSH role + Defender removal), then run the downloaded script again with -Resume -InPlace" -ForegroundColor Yellow
-        Write-Host "to finish it. Install/enrol Sentinel and verify Office/Teams before it goes into service." -ForegroundColor Yellow
+        Write-Host "REBOOT this machine (required for Defender removal), then run the downloaded script again with -Resume -InPlace" -ForegroundColor Yellow
+        Write-Host "to rename/join it. Install/enrol Sentinel before it goes into service." -ForegroundColor Yellow
     } else {
-        Write-Host "REBOOT this VM (required for RDSH role + Defender removal), then run the downloaded script again with -Resume." -ForegroundColor Yellow
-        Write-Host "Before syspreping: install/enrol Sentinel and verify Office/Teams. Manual sysprep command (sysprep.exe is NOT on PATH):" -ForegroundColor Green
+        Write-Host "REBOOT this VM (required for Defender removal), then run the downloaded script again with -Resume." -ForegroundColor Yellow
+        Write-Host "Before syspreping: install/enrol Sentinel. Manual sysprep command (sysprep.exe is NOT on PATH):" -ForegroundColor Green
         Write-Host "  C:\Windows\System32\Sysprep\sysprep.exe /oobe /generalize /shutdown /unattend:C:\Windows\Panther\unattend.xml" -ForegroundColor Green
     }
     Stop-Transcript | Out-Null

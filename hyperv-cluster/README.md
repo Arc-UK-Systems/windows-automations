@@ -89,7 +89,7 @@ A new node typically takes about **four starts**:
 
 ## Security defaults
 
-These mirror the gold-image CE+/ISO 27001 block item for item. The image-only items (BitLocker, appx, sysprep, WU cache) are dropped, and one Hyper-V host item is added. Switched with `Security.*` in the config.
+These mirror the windows-build CE+/ISO 27001 block item for item. The image-only items (BitLocker, appx, sysprep, WU cache) are dropped, and one Hyper-V host item is added. Switched with `Security.*` in the config.
 
 | Setting | Value | Restart |
 |---|---|---|

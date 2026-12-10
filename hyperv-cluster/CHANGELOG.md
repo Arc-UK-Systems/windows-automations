@@ -1,12 +1,13 @@
 # Changelog
 
-All notable changes to `ArcHyperVCluster.ps1` (originally `Add-ArcHyperVClusterNode.ps1`). This script versions independently of the gold-image scripts.
+All notable changes to `ArcHyperVCluster.ps1` (originally `Add-ArcHyperVClusterNode.ps1`). This script versions independently of the windows-build scripts.
 
 ## [Unreleased]
 
 _Work in progress on the `develop` branch. `$ScriptVersion` is `0.4.1-dev`; the download one-liner points at `/develop/`._
 
 ### Changed
+- **Mentions of the gold-image scripts now say `windows-build/`**, the folder's new name from windows-build v1.8 (comments and docs only, no behaviour change).
 - **Repository moved to the `Arc-UK-Systems` organisation and renamed `windows-automations`.** The `/develop/` one-liners and fetch URLs now point at `https://raw.githubusercontent.com/Arc-UK-Systems/windows-automations/develop/...`. GitHub redirects the old `Arc-hub-tech/Automations` URLs, so anything saved elsewhere keeps working, but it now depends on that redirect - use the new URL. The same change went to `main` as v1.7.1 / v0.2.2 / v1.0.1.
 
 ### Fixed (0.4.1-dev, lessons from the standalone script's lab run)

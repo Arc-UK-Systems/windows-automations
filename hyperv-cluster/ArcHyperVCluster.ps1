@@ -79,7 +79,7 @@
                        networking matches HostNetworks. Exported to CSV.
 
 .NOTES
-    Version is independent of the gold-image scripts. Full run logged to
+    Version is independent of the windows-build scripts. Full run logged to
     C:\ArcLogs\HyperVClusterOnboard\ (transcript per phase, timestamped).
     Not a Datto component: it is interactive (confirmations, a SecureString
     token prompt) and needs domain/cluster rights, so an engineer runs it.
@@ -109,7 +109,7 @@ param(
 )
 
 # Version of this script, surfaced in the banner/transcript. Independent of the
-# gold-image version; '-dev' suffix while work accumulates under [Unreleased].
+# windows-build version; '-dev' suffix while work accumulates under [Unreleased].
 $ScriptVersion = '0.4.1-dev'
 
 $ErrorActionPreference = 'Stop'
@@ -330,7 +330,7 @@ function Import-ArcConfig {
 # ---------------------------------------------------------------------------
 # Baseline catalogue - the registry-backed security defaults and optimisations.
 # ONE list, used by the fingerprint (to read current values, locally and on the
-# peer) and by Baseline (to apply). Mirrors the gold-image CE+/ISO 27001 block
+# peer) and by Baseline (to apply). Mirrors the windows-build CE+/ISO 27001 block
 # item for item, minus image-only items (BitLocker, appx, sysprep, WU cache).
 # Group = the config switch that turns the item on (Security.* / Optimisation.*).
 # Restart = the change only fully takes effect after a reboot.

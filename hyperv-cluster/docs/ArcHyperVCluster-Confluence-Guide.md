@@ -497,7 +497,7 @@ After SCVMM adds the node to the cluster and the script's Report passes:
 
 ### Security defaults
 
-These match the Arc gold-image security baseline, with one addition for Hyper-V hosts.
+These match the security baseline in Arc's Windows build standard, with one addition for Hyper-V hosts.
 
 | Setting | Standard |
 |---|---|

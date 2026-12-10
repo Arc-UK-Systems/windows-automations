@@ -5,7 +5,7 @@
  This is NOT a golden-image prep script - it's safe to run on any live,
  in-use Windows 10 or 11 machine (a new PC, an end-user laptop, a VM) any
  number of times. It does not touch local accounts, domain join,
- BitLocker, or sysprep - see gold-image/ for that.
+ BitLocker, or sysprep - see windows-build/ for that.
 
  Open an elevated PowerShell prompt (Run as Administrator), then either:
 
@@ -136,7 +136,7 @@ function Set-RegistryValue {
 # HKEY_USERS; everyone else's NTUSER.DAT is loaded, written and unloaded.
 # Written with reg.exe rather than the PS registry provider: the provider
 # caches key handles, which blocks the unload and can leave the writes
-# unflushed to NTUSER.DAT (same lesson as the gold-image default-profile step).
+# unflushed to NTUSER.DAT (same lesson as the windows-build default-profile step).
 function Set-AllUsersRegistryDword {
     param([object[]]$Settings)   # each @{ Key = 'Software\...'; Name = '...'; Value = 0 }
     $hives = @([pscustomobject]@{ Label = 'Default profile (new users)'; File = "$env:SystemDrive\Users\Default\NTUSER.DAT"; Sid = $null })
@@ -526,7 +526,7 @@ Set-AllUsersRegistryDword -Settings @(
 #    feature upgrade (if present), and the WinSxS component store.
 #    Everything here is reclaiming space, not changing behaviour, so
 #    it's safe to re-run and safe on a machine that's been in service
-#    for a while (unlike the gold-image version of this step, which
+#    for a while (unlike the windows-build gold-image version of this step, which
 #    only ever runs once on a fresh VM right before sysprep).
 # ---------------------------------------------------------------
 Write-Host "== Cleaning up temp files, WU cache, and disk space ==" -ForegroundColor Cyan

@@ -81,7 +81,7 @@ $triggerRepeat = New-ScheduledTaskTrigger -Once -At $startAnchor `
 # SYSTEM, highest privileges - LGPO writes machine-wide local policy.
 $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
 
-# VM-friendly settings, mirroring the gold-image resume task: run on battery,
+# VM-friendly settings, mirroring the windows-build resume task: run on battery,
 # start if a scheduled run was missed (machine was off), no hard time limit.
 $settings = New-ScheduledTaskSettingsSet `
     -AllowStartIfOnBatteries `

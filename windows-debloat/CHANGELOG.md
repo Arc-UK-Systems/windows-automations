@@ -5,6 +5,7 @@ All notable changes to `Debloat-Windows.ps1`.
 ## [Unreleased]
 
 ### Changed
+- **Mentions of the gold-image scripts now say `windows-build/`**, the folder's new name from windows-build v1.8 (comments and docs only, no behaviour change).
 - **Repository moved to the `Arc-UK-Systems` organisation and renamed `windows-automations`.** The `/develop/` one-liners and fetch URLs now point at `https://raw.githubusercontent.com/Arc-UK-Systems/windows-automations/develop/...`. GitHub redirects the old `Arc-hub-tech/Automations` URLs, so anything saved elsewhere keeps working, but it now depends on that redirect - use the new URL. The same change went to `main` as v1.7.1 / v0.2.2 / v1.0.1.
 
 ### Added

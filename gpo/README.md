@@ -58,7 +58,7 @@ Prefer to click it together? Configure it in `gpedit.msc` on a clean staging VM,
 
 ## Branching & releases
 
-Same model as `gold-image/` (see the repo root `CLAUDE.md`): `develop` = WIP (one-liners and the task point at `/develop/`, `$ScriptVersion` carries `-dev`); `main` = production and branch-protected. **Release cut:** merge `develop` → `main` via PR, switch the fetch URLs / `-Branch` defaults to `main`, drop the `-dev` suffix from `$ScriptVersion`, move `CHANGELOG` `[Unreleased]` → `[vX.Y]`, and tag. This tool versions **independently** of the gold-image scripts.
+Same model as `windows-build/` (see the repo root `CLAUDE.md`): `develop` = WIP (one-liners and the task point at `/develop/`, `$ScriptVersion` carries `-dev`); `main` = production and branch-protected. **Release cut:** merge `develop` → `main` via PR, switch the fetch URLs / `-Branch` defaults to `main`, drop the `-dev` suffix from `$ScriptVersion`, move `CHANGELOG` `[Unreleased]` → `[vX.Y]`, and tag. This tool versions **independently** of the windows-build scripts.
 
 ## Scope / limits
 

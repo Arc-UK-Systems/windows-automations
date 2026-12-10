@@ -57,14 +57,14 @@ param(
 
 # Version of this tool, surfaced in the run banner/transcript so a machine's
 # baseline history unambiguously records which revision applied it. The GPO
-# tool versions independently of the gold-image scripts. Uses a '-dev' suffix
+# tool versions independently of the windows-build scripts. Uses a '-dev' suffix
 # while work accumulates under CHANGELOG [Unreleased]; dropped at a release cut.
 $ScriptVersion = '0.1.0-dev'
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference    = 'SilentlyContinue'
 
-# GitHub raw base for remote fetches. The org/repo matches the gold-image
+# GitHub raw base for remote fetches. The org/repo matches the windows-build
 # one-liners; -Branch selects develop (WIP) vs main (production).
 $RepoRawBase = 'https://raw.githubusercontent.com/Arc-UK-Systems/windows-automations'
 

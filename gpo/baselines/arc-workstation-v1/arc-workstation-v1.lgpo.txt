@@ -15,7 +15,7 @@
 ;  line to DELETE so the re-apply actively clears it.
 ;
 ;  This is a STARTER baseline - safe, well-known, registry/policy-backed hardening
-;  that mirrors the CE+/ISO 27001 posture the gold-image scripts already apply.
+;  that mirrors the CE+/ISO 27001 posture the windows-build scripts already apply.
 ;  Review and edit it down to Arc's actual standard before rolling out. Every
 ;  change here is a versioned, PR-reviewed edit (see gpo/README.md).
 ; ============================================================================

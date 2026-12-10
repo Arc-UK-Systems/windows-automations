@@ -32,7 +32,7 @@
     firewall item can cut off traffic nobody knew about.
  2. DOWNLOAD-THEN-RUN (single line). Check is read-only:
 
-       [Net.ServicePointManager]::SecurityProtocol='Tls12'; $p="$env:SystemDrive\ArcLogs\WindowsStandard\Prep-Lite.ps1"; md (Split-Path $p) -Force|Out-Null; irm https://raw.githubusercontent.com/Arc-UK-Systems/windows-automations/develop/gold-image/Prep-Lite.ps1 -OutFile $p; Set-ExecutionPolicy Bypass -Scope Process -Force; & $p -Phase Check
+       [Net.ServicePointManager]::SecurityProtocol='Tls12'; $p="$env:SystemDrive\ArcLogs\WindowsStandard\Prep-Lite.ps1"; md (Split-Path $p) -Force|Out-Null; irm https://raw.githubusercontent.com/Arc-UK-Systems/windows-automations/develop/windows-build/Prep-Lite.ps1 -OutFile $p; Set-ExecutionPolicy Bypass -Scope Process -Force; & $p -Phase Check
 
  3. Read the plan. When the change is approved, run the saved copy with Apply:
 
@@ -78,7 +78,7 @@
 .NOTES
     Version is shared with the three Prep-* build scripts.
     Each run is logged to C:\ArcLogs\WindowsStandard\.
-    Engineer guide: gold-image/docs/GoldImage-Confluence-Guide.md (Confluence:
+    Engineer guide: windows-build/docs/GoldImage-Confluence-Guide.md (Confluence:
     "Windows build standard: gold image or in place").
 #>
 

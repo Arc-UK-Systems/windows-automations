@@ -59,7 +59,7 @@
 Open PowerShell as Administrator on the template VM and paste this as a single line. It saves the script next to the logs and runs it. Change both filenames for the template you're building.
 
 ```
-$p="$env:SystemDrive\ArcLogs\GoldImagePrep\Prep-W11.ps1"; md (Split-Path $p) -Force|Out-Null; irm https://raw.githubusercontent.com/Arc-UK-Systems/windows-automations/main/gold-image/Prep-W11.ps1 -OutFile $p; Set-ExecutionPolicy Bypass -Scope Process -Force; & $p
+$p="$env:SystemDrive\ArcLogs\GoldImagePrep\Prep-W11.ps1"; md (Split-Path $p) -Force|Out-Null; irm https://raw.githubusercontent.com/Arc-UK-Systems/windows-automations/main/windows-build/Prep-W11.ps1 -OutFile $p; Set-ExecutionPolicy Bypass -Scope Process -Force; & $p
 ```
 
 Use this download-then-run form, not `irm | iex`. The automatic reboot needs a script file on disk to resume from; a piped run warns that it can't resume, and you then reboot by hand and run the saved script with `-Resume`.
@@ -214,7 +214,7 @@ From v1.8 (in testing on develop), `Prep-Lite.ps1` brings a machine that's alrea
 Open PowerShell as Administrator on the machine and paste this as a single line. It saves the script next to its logs and runs a read-only check:
 
 ```
-[Net.ServicePointManager]::SecurityProtocol='Tls12'; $p="$env:SystemDrive\ArcLogs\WindowsStandard\Prep-Lite.ps1"; md (Split-Path $p) -Force|Out-Null; irm https://raw.githubusercontent.com/Arc-UK-Systems/windows-automations/develop/gold-image/Prep-Lite.ps1 -OutFile $p; Set-ExecutionPolicy Bypass -Scope Process -Force; & $p -Phase Check
+[Net.ServicePointManager]::SecurityProtocol='Tls12'; $p="$env:SystemDrive\ArcLogs\WindowsStandard\Prep-Lite.ps1"; md (Split-Path $p) -Force|Out-Null; irm https://raw.githubusercontent.com/Arc-UK-Systems/windows-automations/develop/windows-build/Prep-Lite.ps1 -OutFile $p; Set-ExecutionPolicy Bypass -Scope Process -Force; & $p -Phase Check
 ```
 
 Check lists every setting that differs from the standard, with its current and wanted value, and when it takes effect:
@@ -412,8 +412,8 @@ When you move to a new Windows build, check the answer file with Windows System 
 
 | Item | Location |
 |---|---|
-| Scripts | `gold-image/` in the Arc-UK-Systems/windows-automations repository on GitHub, main branch |
-| Change history | `gold-image/CHANGELOG.md` |
-| Branching, release process and WSIM steps | `gold-image/README.md` |
-| This guide's source | `gold-image/docs/GoldImage-Confluence-Guide.md` |
+| Scripts | `windows-build/` in the Arc-UK-Systems/windows-automations repository on GitHub, main branch |
+| Change history | `windows-build/CHANGELOG.md` |
+| Branching, release process and WSIM steps | `windows-build/README.md` |
+| This guide's source | `windows-build/docs/GoldImage-Confluence-Guide.md` |
 | For consumer apps on PCs already in use | "Windows debloat and cleanup" in this space |

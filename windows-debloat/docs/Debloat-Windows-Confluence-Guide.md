@@ -10,7 +10,7 @@
 >
 > → **Every user on the PC:** settings go to every user profile and to new users, not just the account running the script.
 >
-> → **Not a gold-image script:** for VDI, RDSH and server templates, use the gold-image scripts instead.
+> → **Not a build script:** to build a new machine or template to Arc's standard, use the Windows build standard scripts instead. To bring the security baseline of a machine already in use up to standard, use their Lite check.
 
 > **Status:** version 1.0 on the main branch. The questions, defaults and parameters have been tested, but the new Outlook, Copilot and Norton removal and the new Outlook block have not yet been run on a real Windows 11 PC. Check the result on the first few PCs and report anything unexpected to the script owner.
 

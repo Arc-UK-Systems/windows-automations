@@ -530,7 +530,7 @@ The virtual lab never connects to the stretched production VLANs, so a test copy
 
 | Item | Arc baseline |
 |---|---|
-| VM template source | The Arc gold-image Windows Server VHDX, generalised, in the library |
+| VM template source | An Arc Windows Server gold image VHDX, generalised, in the library |
 | Generation | Generation 2, Secure Boot on with the Microsoft Windows template |
 | Virtual TPM | On where the guest OS needs it |
 | Memory | Static memory for SQL Server and other memory-sensitive workloads; dynamic memory allowed for general servers, with a sensible minimum |
@@ -571,7 +571,7 @@ SCVMM can create, change and delete every VM on the platform, so it is protected
 
 → Keep the host management Run As account's password in the vault and rotate it on the platform's credential schedule.
 
-→ Apply the same security baseline to the VMM, SQL and library servers as to other Arc infrastructure servers (the gold-image server baseline).
+→ Apply the same security baseline to the VMM, SQL and library servers as to other Arc infrastructure servers (the Windows build standard's server baseline).
 
 ## Operations
 

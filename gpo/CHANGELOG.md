@@ -1,12 +1,13 @@
 # Changelog
 
-All notable changes to the GPO baseline tooling (`Apply-Baseline.ps1`, `Register-DriftTask.ps1`) and the baselines under `baselines/`. This tool versions **independently** of the gold-image scripts.
+All notable changes to the GPO baseline tooling (`Apply-Baseline.ps1`, `Register-DriftTask.ps1`) and the baselines under `baselines/`. This tool versions **independently** of the windows-build scripts.
 
 ## [Unreleased]
 
 _Work in progress on the `develop` branch. `$ScriptVersion` is `0.1.0-dev` here; the fetch one-liners and the `-Branch` defaults point at `/develop/`. On the first release cut these revert to `main` and `$ScriptVersion` drops to `0.1` (or `1.0` once validated)._
 
 ### Changed
+- **Mentions of the gold-image scripts now say `windows-build/`**, the folder's new name from windows-build v1.8 (comments and docs only, no behaviour change).
 - **Repository moved to the `Arc-UK-Systems` organisation and renamed `windows-automations`.** The `/develop/` one-liners and fetch URLs now point at `https://raw.githubusercontent.com/Arc-UK-Systems/windows-automations/develop/...`. GitHub redirects the old `Arc-hub-tech/Automations` URLs, so anything saved elsewhere keeps working, but it now depends on that redirect - use the new URL. The same change went to `main` as v1.7.1 / v0.2.2 / v1.0.1. The drift task's `-Branch` default and `$RepoRawBase` in `Apply-Baseline.ps1` move with it. No drift task is believed to be registered anywhere (this area is parked), but any that is would keep working on the redirect until re-registered.
 
 ### Added

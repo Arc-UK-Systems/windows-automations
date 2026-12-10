@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to `ArcHyperVHost-Workshop.ps1`, `ArcHyperVHost-Site.ps1` and `ArcHyperVHost-Lite.ps1`. The three scripts share one version, independent of the gold-image and cluster scripts.
+All notable changes to `ArcHyperVHost-Workshop.ps1`, `ArcHyperVHost-Site.ps1` and `ArcHyperVHost-Lite.ps1`. The three scripts share one version, independent of the windows-build and cluster scripts.
 
 ## [Unreleased]
 
