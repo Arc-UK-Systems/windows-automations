@@ -64,7 +64,7 @@ $p="$env:SystemDrive\ArcLogs\GoldImagePrep\Prep-W11.ps1"; md (Split-Path $p) -Fo
 
 Use this download-then-run form, not `irm | iex`. The automatic reboot needs a script file on disk to resume from; a piped run warns that it can't resume, and you then reboot by hand and run the saved script with `-Resume`.
 
-The first line of the output and of the log shows the script name and version, for example `Prep-W11.ps1  v1.7`.
+The first line of the output and of the log shows the script name and version, for example `Prep-W11.ps1  v1.8`.
 
 ### The questions
 
@@ -412,8 +412,8 @@ When you move to a new Windows build, check the answer file with Windows System 
 
 | Item | Location |
 |---|---|
-| Scripts | `windows-build/` in the Arc-UK-Systems/windows-automations repository on GitHub, main branch |
-| Change history | `windows-build/CHANGELOG.md` |
-| Branching, release process and WSIM steps | `windows-build/README.md` |
-| This guide's source | `windows-build/docs/GoldImage-Confluence-Guide.md` |
+| Scripts | [windows-build on GitHub](https://github.com/Arc-UK-Systems/windows-automations/tree/main/windows-build), in the Arc-UK-Systems/windows-automations repository, main branch |
+| Change history | [CHANGELOG.md](https://github.com/Arc-UK-Systems/windows-automations/blob/main/windows-build/CHANGELOG.md) |
+| Branching, release process and WSIM steps | [README.md](https://github.com/Arc-UK-Systems/windows-automations/blob/main/windows-build/README.md) |
+| This guide's source | [docs/GoldImage-Confluence-Guide.md](https://github.com/Arc-UK-Systems/windows-automations/blob/main/windows-build/docs/GoldImage-Confluence-Guide.md) |
 | For consumer apps on PCs already in use | "Windows debloat and cleanup" in this space |
