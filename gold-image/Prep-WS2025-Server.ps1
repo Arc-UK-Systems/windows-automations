@@ -14,7 +14,7 @@
     (multi-line paste breaks in the console) - it saves the script next
     to the logs under C:\ArcLogs\GoldImagePrep, then runs it:
 
-       $p="$env:SystemDrive\ArcLogs\GoldImagePrep\Prep-WS2025-Server-Template.ps1"; md (Split-Path $p) -Force|Out-Null; irm https://raw.githubusercontent.com/Arc-UK-Systems/windows-automations/develop/gold-image/Prep-WS2025-Server-Template.ps1 -OutFile $p; Set-ExecutionPolicy Bypass -Scope Process -Force; & $p
+       $p="$env:SystemDrive\ArcLogs\GoldImagePrep\Prep-WS2025-Server.ps1"; md (Split-Path $p) -Force|Out-Null; irm https://raw.githubusercontent.com/Arc-UK-Systems/windows-automations/develop/gold-image/Prep-WS2025-Server.ps1 -OutFile $p; Set-ExecutionPolicy Bypass -Scope Process -Force; & $p
 
     Why download-then-run (not `irm | iex`): this is a two-stage build.
     Stage 1 installs/configures, sets a one-shot auto-logon, then REBOOTS
@@ -23,7 +23,7 @@
     reminds you to enrol Sentinel, and prompts before syspreping. The
     reboot/resume needs a real script file on disk to relaunch, which a
     piped `irm | iex` run does not have.
-    (A local copy works too: just run `.\Prep-WS2025-Server-Template.ps1`.)
+    (A local copy works too: just run `.\Prep-WS2025-Server.ps1`.)
     A piped `irm | iex` run still works but cannot auto-reboot/resume - it
     falls back to telling you to reboot and re-run with -Resume.
 
@@ -44,7 +44,7 @@
 .SYNOPSIS
     Windows Server 2025 general-purpose template prep - for member/app/file
     servers etc. that do NOT run the RD Session Host role or multi-user
-    desktop sessions. For RDSH/VDI hosts, use Prep-WS2025-RDSH-Template.ps1
+    desktop sessions. For RDSH/VDI hosts, use Prep-WS2025-RDSH.ps1
     instead - this script deliberately leaves out anything specific to
     shared sessions (no M365 Apps, Teams, WebRTC redirector, or FSLogix).
     Run once on the template VM; it reboots itself between the two stages and
@@ -68,7 +68,7 @@
         prompts before sysprep /generalize
 
 .NOTES
-    Run elevated:  Set-ExecutionPolicy Bypass -Scope Process -Force; .\Prep-WS2025-Server-Template.ps1
+    Run elevated:  Set-ExecutionPolicy Bypass -Scope Process -Force; .\Prep-WS2025-Server.ps1
     Windows Defender is fully removed, not just disabled - there is NO AV on the box until
     Sentinel is installed and enrolled. Deploy/enrol Sentinel immediately after sysprep/clone,
     before the host goes into service.
@@ -334,12 +334,12 @@ function Invoke-InPlaceRenameJoin {
 # ---------------------------------------------------------------
 $LogDir  = "$env:SystemDrive\ArcLogs\GoldImagePrep"
 New-Item -ItemType Directory -Path $LogDir -Force | Out-Null
-$LogFile = Join-Path $LogDir ("Prep-WS2025-Server-Template_{0}.log" -f (Get-Date -Format "yyyyMMdd-HHmmss"))
+$LogFile = Join-Path $LogDir ("Prep-WS2025-Server_{0}.log" -f (Get-Date -Format "yyyyMMdd-HHmmss"))
 Start-Transcript -Path $LogFile -Append | Out-Null
 # (try/catch, not -ErrorAction: "not transcribing" throws regardless of it.)
 trap { try { Stop-Transcript | Out-Null } catch {}; break }
 Write-Host "Logging this run to $LogFile" -ForegroundColor DarkGray
-Write-Host ("Prep-WS2025-Server-Template.ps1  v{0}" -f $ScriptVersion) -ForegroundColor Cyan
+Write-Host ("Prep-WS2025-Server.ps1  v{0}" -f $ScriptVersion) -ForegroundColor Cyan
 
 # ---------------------------------------------------------------
 # STAGE 2 (-Resume): runs after the stage-1 reboot, relaunched by the one-time

@@ -13,7 +13,7 @@
     (multi-line paste breaks in the console) - it saves the script next
     to the logs under C:\ArcLogs\GoldImagePrep, then runs it:
 
-       $p="$env:SystemDrive\ArcLogs\GoldImagePrep\Prep-W11-VDI-GoldenImage.ps1"; md (Split-Path $p) -Force|Out-Null; irm https://raw.githubusercontent.com/Arc-UK-Systems/windows-automations/develop/gold-image/Prep-W11-VDI-GoldenImage.ps1 -OutFile $p; Set-ExecutionPolicy Bypass -Scope Process -Force; & $p
+       $p="$env:SystemDrive\ArcLogs\GoldImagePrep\Prep-W11.ps1"; md (Split-Path $p) -Force|Out-Null; irm https://raw.githubusercontent.com/Arc-UK-Systems/windows-automations/develop/gold-image/Prep-W11.ps1 -OutFile $p; Set-ExecutionPolicy Bypass -Scope Process -Force; & $p
 
     Why download-then-run (not `irm | iex`): this is a two-stage build.
     Stage 1 installs/configures, sets a one-shot auto-logon, then REBOOTS
@@ -23,7 +23,7 @@
     reboot), re-sweeps appx, checks BitLocker, and prompts before
     syspreping. The reboot/resume needs a real script file on disk to
     relaunch, which a piped `irm | iex` run does not have.
-    (A local copy works too: just run `.\Prep-W11-VDI-GoldenImage.ps1`.)
+    (A local copy works too: just run `.\Prep-W11.ps1`.)
     A piped `irm | iex` run still works but cannot auto-reboot/resume - it
     falls back to telling you to reboot and re-run with -Resume.
 
@@ -70,7 +70,7 @@
     18. Re-sweeps appx, checks BitLocker, then prompts before sysprep /generalize
 
 .NOTES
-    Run elevated:  Set-ExecutionPolicy Bypass -Scope Process -Force; .\Prep-W11-VDI-GoldenImage.ps1
+    Run elevated:  Set-ExecutionPolicy Bypass -Scope Process -Force; .\Prep-W11.ps1
     Each stage is logged to C:\ArcLogs\GoldImagePrep\ (transcript, timestamped per run).
     If a step fails, the script stops, closes the log and shows the error. Fix the
     cause and run it again - work already done is skipped.
@@ -398,12 +398,12 @@ function Install-WebRtcRedirector {
 # ---------------------------------------------------------------
 $LogDir  = "$env:SystemDrive\ArcLogs\GoldImagePrep"
 New-Item -ItemType Directory -Path $LogDir -Force | Out-Null
-$LogFile = Join-Path $LogDir ("Prep-W11-VDI-GoldenImage_{0}.log" -f (Get-Date -Format "yyyyMMdd-HHmmss"))
+$LogFile = Join-Path $LogDir ("Prep-W11_{0}.log" -f (Get-Date -Format "yyyyMMdd-HHmmss"))
 Start-Transcript -Path $LogFile -Append | Out-Null
 # (try/catch, not -ErrorAction: "not transcribing" throws regardless of it.)
 trap { try { Stop-Transcript | Out-Null } catch {}; break }
 Write-Host "Logging this run to $LogFile" -ForegroundColor DarkGray
-Write-Host ("Prep-W11-VDI-GoldenImage.ps1  v{0}" -f $ScriptVersion) -ForegroundColor Cyan
+Write-Host ("Prep-W11.ps1  v{0}" -f $ScriptVersion) -ForegroundColor Cyan
 
 # ---------------------------------------------------------------
 # STAGE 2 (-Resume): runs after the stage-1 reboot, relaunched by the

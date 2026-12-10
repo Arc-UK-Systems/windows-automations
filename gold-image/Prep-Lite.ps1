@@ -32,11 +32,11 @@
     firewall item can cut off traffic nobody knew about.
  2. DOWNLOAD-THEN-RUN (single line). Check is read-only:
 
-       [Net.ServicePointManager]::SecurityProtocol='Tls12'; $p="$env:SystemDrive\ArcLogs\WindowsStandard\ArcWindowsStandard-Lite.ps1"; md (Split-Path $p) -Force|Out-Null; irm https://raw.githubusercontent.com/Arc-UK-Systems/windows-automations/develop/gold-image/ArcWindowsStandard-Lite.ps1 -OutFile $p; Set-ExecutionPolicy Bypass -Scope Process -Force; & $p -Phase Check
+       [Net.ServicePointManager]::SecurityProtocol='Tls12'; $p="$env:SystemDrive\ArcLogs\WindowsStandard\Prep-Lite.ps1"; md (Split-Path $p) -Force|Out-Null; irm https://raw.githubusercontent.com/Arc-UK-Systems/windows-automations/develop/gold-image/Prep-Lite.ps1 -OutFile $p; Set-ExecutionPolicy Bypass -Scope Process -Force; & $p -Phase Check
 
  3. Read the plan. When the change is approved, run the saved copy with Apply:
 
-       Set-ExecutionPolicy Bypass -Scope Process -Force; & "$env:SystemDrive\ArcLogs\WindowsStandard\ArcWindowsStandard-Lite.ps1" -Phase Apply
+       Set-ExecutionPolicy Bypass -Scope Process -Force; & "$env:SystemDrive\ArcLogs\WindowsStandard\Prep-Lite.ps1" -Phase Apply
 
  4. On a domain-joined or Intune-enrolled machine, a GPO or Intune policy can
     put a value back at its next refresh. Run gpupdate /target:computer /force,
@@ -98,10 +98,10 @@ $LogRoot = "$env:SystemDrive\ArcLogs\WindowsStandard"
 New-Item -ItemType Directory -Path $LogRoot -Force | Out-Null
 Start-Transcript -Path (Join-Path $LogRoot ("Lite-{0}-{1}.log" -f $Phase, (Get-Date -Format 'yyyyMMdd-HHmmss'))) | Out-Null
 
-Write-Host ("ArcWindowsStandard-Lite.ps1  v{0}  -  phase: {1}  -  {2}" -f $ScriptVersion, $Phase, $env:COMPUTERNAME) -ForegroundColor Cyan
+Write-Host ("Prep-Lite.ps1  v{0}  -  phase: {1}  -  {2}" -f $ScriptVersion, $Phase, $env:COMPUTERNAME) -ForegroundColor Cyan
 
 # Keep a local copy, so Apply can be run later from the same place.
-$ScriptCopy = Join-Path $LogRoot 'ArcWindowsStandard-Lite.ps1'
+$ScriptCopy = Join-Path $LogRoot 'Prep-Lite.ps1'
 if ($PSCommandPath -and $PSCommandPath -ne $ScriptCopy) { Copy-Item $PSCommandPath $ScriptCopy -Force }
 
 # ---------------------------------------------------------------------------

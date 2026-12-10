@@ -24,10 +24,10 @@
 
 | Template | Script | Use for |
 |---|---|---|
-| W11 VDI | `Prep-W11-VDI-GoldenImage.ps1` | Windows 11 virtual desktops |
-| WS2025 RDSH | `Prep-WS2025-RDSH-Template.ps1` | Windows Server 2025 multi-user session hosts |
-| WS2025 Server | `Prep-WS2025-Server-Template.ps1` | Windows Server 2025 member, application and file servers. No Office, Teams or FSLogix |
-| Existing machine | `ArcWindowsStandard-Lite.ps1` | A W11 PC or virtual desktop, RDSH or server already in service (from v1.8) |
+| W11 VDI | `Prep-W11.ps1` | Windows 11 virtual desktops |
+| WS2025 RDSH | `Prep-WS2025-RDSH.ps1` | Windows Server 2025 multi-user session hosts |
+| WS2025 Server | `Prep-WS2025-Server.ps1` | Windows Server 2025 member, application and file servers. No Office, Teams or FSLogix |
+| Existing machine | `Prep-Lite.ps1` | A W11 PC or virtual desktop, RDSH or server already in service (from v1.8) |
 
 ## Scope
 
@@ -59,12 +59,12 @@
 Open PowerShell as Administrator on the template VM and paste this as a single line. It saves the script next to the logs and runs it. Change both filenames for the template you're building.
 
 ```
-$p="$env:SystemDrive\ArcLogs\GoldImagePrep\Prep-W11-VDI-GoldenImage.ps1"; md (Split-Path $p) -Force|Out-Null; irm https://raw.githubusercontent.com/Arc-UK-Systems/windows-automations/main/gold-image/Prep-W11-VDI-GoldenImage.ps1 -OutFile $p; Set-ExecutionPolicy Bypass -Scope Process -Force; & $p
+$p="$env:SystemDrive\ArcLogs\GoldImagePrep\Prep-W11.ps1"; md (Split-Path $p) -Force|Out-Null; irm https://raw.githubusercontent.com/Arc-UK-Systems/windows-automations/main/gold-image/Prep-W11.ps1 -OutFile $p; Set-ExecutionPolicy Bypass -Scope Process -Force; & $p
 ```
 
 Use this download-then-run form, not `irm | iex`. The automatic reboot needs a script file on disk to resume from; a piped run warns that it can't resume, and you then reboot by hand and run the saved script with `-Resume`.
 
-The first line of the output and of the log shows the script name and version, for example `Prep-W11-VDI-GoldenImage.ps1  v1.7`.
+The first line of the output and of the log shows the script name and version, for example `Prep-W11.ps1  v1.7`.
 
 ### The questions
 
@@ -107,7 +107,7 @@ C:\Windows\System32\Sysprep\sysprep.exe /oobe /generalize /shutdown /unattend:C:
 If stage 2 hasn't started within two minutes of the automatic sign-in, run it by hand, changing the filename for your template:
 
 ```
-& 'C:\ArcLogs\GoldImagePrep\Prep-W11-VDI-GoldenImage.ps1' -Resume
+& 'C:\ArcLogs\GoldImagePrep\Prep-W11.ps1' -Resume
 ```
 
 ## Deploying one machine in place
@@ -193,7 +193,7 @@ The script doesn't turn on BitLocker, so it never handles a recovery key. Intune
 
 ## Existing machines: the Lite check
 
-From v1.8 (in testing on develop), `ArcWindowsStandard-Lite.ps1` brings a machine that's already in service up to the build standard's security baseline, without rebuilding it. One script covers W11 PCs and virtual desktops, RDSH and servers; it detects which from the operating system and the RD Session Host role.
+From v1.8 (in testing on develop), `Prep-Lite.ps1` brings a machine that's already in service up to the build standard's security baseline, without rebuilding it. One script covers W11 PCs and virtual desktops, RDSH and servers; it detects which from the operating system and the RD Session Host role.
 
 ### What it changes, and what it never touches
 
@@ -214,7 +214,7 @@ From v1.8 (in testing on develop), `ArcWindowsStandard-Lite.ps1` brings a machin
 Open PowerShell as Administrator on the machine and paste this as a single line. It saves the script next to its logs and runs a read-only check:
 
 ```
-[Net.ServicePointManager]::SecurityProtocol='Tls12'; $p="$env:SystemDrive\ArcLogs\WindowsStandard\ArcWindowsStandard-Lite.ps1"; md (Split-Path $p) -Force|Out-Null; irm https://raw.githubusercontent.com/Arc-UK-Systems/windows-automations/develop/gold-image/ArcWindowsStandard-Lite.ps1 -OutFile $p; Set-ExecutionPolicy Bypass -Scope Process -Force; & $p -Phase Check
+[Net.ServicePointManager]::SecurityProtocol='Tls12'; $p="$env:SystemDrive\ArcLogs\WindowsStandard\Prep-Lite.ps1"; md (Split-Path $p) -Force|Out-Null; irm https://raw.githubusercontent.com/Arc-UK-Systems/windows-automations/develop/gold-image/Prep-Lite.ps1 -OutFile $p; Set-ExecutionPolicy Bypass -Scope Process -Force; & $p -Phase Check
 ```
 
 Check lists every setting that differs from the standard, with its current and wanted value, and when it takes effect:
@@ -228,7 +228,7 @@ Check lists every setting that differs from the standard, with its current and w
 When the change is approved, run the saved script with Apply. On a server, use the console if you can, in case the firewall item cuts off something unexpected:
 
 ```
-Set-ExecutionPolicy Bypass -Scope Process -Force; & "$env:SystemDrive\ArcLogs\WindowsStandard\ArcWindowsStandard-Lite.ps1" -Phase Apply
+Set-ExecutionPolicy Bypass -Scope Process -Force; & "$env:SystemDrive\ArcLogs\WindowsStandard\Prep-Lite.ps1" -Phase Apply
 ```
 
 Apply asks once for the Now items, once for the At reboot items, then about each risk on its own. Every question defaults to no.

@@ -4,14 +4,14 @@ Prep scripts that turn a freshly-installed VM into a sysprep-ready golden image 
 
 | Script | Target |
 | --- | --- |
-| `Prep-W11-VDI-GoldenImage.ps1` | Windows 11 VDI desktops |
-| `Prep-WS2025-RDSH-Template.ps1` | Windows Server 2025 RDSH (session hosts) |
-| `Prep-WS2025-Server-Template.ps1` | Windows Server 2025 general server template |
-| `ArcWindowsStandard-Lite.ps1` | Machines **already in service** (W11, RDSH or Server): check against the security baseline, apply on request, never reboots. See [Existing machines](#existing-machines-lite) |
+| `Prep-W11.ps1` | Windows 11 VDI desktops |
+| `Prep-WS2025-RDSH.ps1` | Windows Server 2025 RDSH (session hosts) |
+| `Prep-WS2025-Server.ps1` | Windows Server 2025 general server template |
+| `Prep-Lite.ps1` | Machines **already in service** (W11, RDSH or Server): check against the security baseline, apply on request, never reboots. See [Existing machines](#existing-machines-lite) |
 
 Each script runs on a fresh template VM, in an elevated PowerShell session, in **two stages**. **Stage 1** prompts for the standing-admin password and optional domain-join / computer-naming details, installs the standard app set, debloats, hardens a baseline, tunes performance and writes a sysprep answer file to `C:\Windows\Panther\unattend.xml`, then **reboots itself**. **Stage 2** starts on its own after an automatic sign-in, finishes off and **prompts before running sysprep /generalize**. You then clone the generalised VM. 7-Zip and SumatraPDF come from winget (skipped with a warning if winget isn't on the image); Office, Teams, the WebRTC redirector and FSLogix come from Microsoft's evergreen links.
 
-Each script's full step list, in run order, is in its header: `Get-Help .\Prep-W11-VDI-GoldenImage.ps1 -Full` (from 1.8.0-dev; earlier versions' help block wasn't picked up by `Get-Help`, so read the top of the file instead).
+Each script's full step list, in run order, is in its header: `Get-Help .\Prep-W11.ps1 -Full` (from 1.8.0-dev; earlier versions' help block wasn't picked up by `Get-Help`, so read the top of the file instead).
 
 See `CHANGELOG.md` for version history. The engineer guide (Confluence source, "Windows build standard: gold image or in place" in the Data Center space) is `docs/GoldImage-Confluence-Guide.md`.
 
@@ -34,12 +34,12 @@ All three scripts use the same **two-stage, download-then-run** flow.
 
    | Template | Script |
    |---|---|
-   | W11 VDI | `Prep-W11-VDI-GoldenImage.ps1` |
-   | WS2025 RDSH | `Prep-WS2025-RDSH-Template.ps1` |
-   | WS2025 Server | `Prep-WS2025-Server-Template.ps1` |
+   | W11 VDI | `Prep-W11.ps1` |
+   | WS2025 RDSH | `Prep-WS2025-RDSH.ps1` |
+   | WS2025 Server | `Prep-WS2025-Server.ps1` |
 
    ```powershell
-   $p="$env:SystemDrive\ArcLogs\GoldImagePrep\Prep-W11-VDI-GoldenImage.ps1"; md (Split-Path $p) -Force|Out-Null; irm https://raw.githubusercontent.com/Arc-UK-Systems/windows-automations/develop/gold-image/Prep-W11-VDI-GoldenImage.ps1 -OutFile $p; Set-ExecutionPolicy Bypass -Scope Process -Force; & $p
+   $p="$env:SystemDrive\ArcLogs\GoldImagePrep\Prep-W11.ps1"; md (Split-Path $p) -Force|Out-Null; irm https://raw.githubusercontent.com/Arc-UK-Systems/windows-automations/develop/gold-image/Prep-W11.ps1 -OutFile $p; Set-ExecutionPolicy Bypass -Scope Process -Force; & $p
    ```
    At the start it asks for the **standing-admin password** (note it down: LAPS rotates it after deployment, but you need it for console access until then), whether clones should **join a domain** (domain, OU and join account; the OU is checked against AD before it's baked in), and a **computer-name prefix** (up to 8 characters; each clone gets a random 6-character suffix at its own first boot). **Stage 1** installs/configures/writes the answer file, sets a temporary one-shot auto-logon, then reboots automatically. The VM **auto-logs-in** and **stage 2** resumes by itself (via a one-time elevated scheduled task): installs the Remote Desktop WebRTC redirector (W11/RDSH - it can't install until after the reboot), re-sweeps appx, checks BitLocker, and **prompts yes/no before syspreping**. Each stage is logged to `C:\ArcLogs\GoldImagePrep\`. If a step fails, the script stops, closes the log and shows the error; fix the cause and run it again (work already done is skipped). Optional steps such as the winget apps and the WebRTC redirector warn and carry on instead.
 
@@ -70,10 +70,10 @@ The name and join details are saved for stage 2 in `C:\ArcLogs\GoldImagePrep\InP
 
 ## Existing machines (Lite)
 
-`ArcWindowsStandard-Lite.ps1` brings a machine that's **already in service** up to the same security baseline, without rebuilding it. One script for W11 (PCs and virtual desktops), RDSH and Server; it detects which. Check is read-only:
+`Prep-Lite.ps1` brings a machine that's **already in service** up to the same security baseline, without rebuilding it. One script for W11 (PCs and virtual desktops), RDSH and Server; it detects which. Check is read-only:
 
 ```powershell
-[Net.ServicePointManager]::SecurityProtocol='Tls12'; $p="$env:SystemDrive\ArcLogs\WindowsStandard\ArcWindowsStandard-Lite.ps1"; md (Split-Path $p) -Force|Out-Null; irm https://raw.githubusercontent.com/Arc-UK-Systems/windows-automations/develop/gold-image/ArcWindowsStandard-Lite.ps1 -OutFile $p; Set-ExecutionPolicy Bypass -Scope Process -Force; & $p -Phase Check
+[Net.ServicePointManager]::SecurityProtocol='Tls12'; $p="$env:SystemDrive\ArcLogs\WindowsStandard\Prep-Lite.ps1"; md (Split-Path $p) -Force|Out-Null; irm https://raw.githubusercontent.com/Arc-UK-Systems/windows-automations/develop/gold-image/Prep-Lite.ps1 -OutFile $p; Set-ExecutionPolicy Bypass -Scope Process -Force; & $p -Phase Check
 ```
 
 When the change is approved, run the saved copy with `-Phase Apply`. It asks once for the live-safe items, once for the items that wait for a reboot, and once per risk group (firewall, UAC, NTLM, TLS, SMB signing, SMBv1, Remote Desktop security, lockout), with the risk stated. Every question defaults to No.
