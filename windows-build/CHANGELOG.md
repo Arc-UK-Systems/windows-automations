@@ -1,13 +1,52 @@
 # Changelog
 
-All notable changes to `Prep-W11-VDI-GoldenImage.ps1`, `Prep-WS2025-RDSH-Template.ps1`, and `Prep-WS2025-Server-Template.ps1`.
+All notable changes to `Prep-W11.ps1`, `Prep-WS2025-RDSH.ps1`, `Prep-WS2025-Server.ps1` and `Prep-Lite.ps1`. Before v1.8 the build scripts were `Prep-W11-VDI-GoldenImage.ps1`, `Prep-WS2025-RDSH-Template.ps1` and `Prep-WS2025-Server-Template.ps1`; older entries below use those names.
 
-## [v1.7.1] - 2026-11-02
+## [v1.8] - 2026-12-10
 
-Repository move only: no change to what the scripts do.
+### Added
+- **In-place deploy mode (all three scripts).** Each script can now build the machine it runs on and put it straight into service, without making a template to sysprep and clone. The first question in stage 1 is the build mode: **G** gold image (the default, unchanged) or **I** in place. The new `-InPlace` switch skips the question. In place:
+  - the admin setup, installs, Defender removal (RDSH/Server), hardening, tuning and the two-stage auto-reboot are unchanged;
+  - the unprovisioned-appx sweep, the BitLocker decrypt plus `PreventDeviceEncryption`, `unattend.xml` and the sysprep prompt are skipped, because they only exist to make an image generalise;
+  - the naming question asks for this machine's full computer name (validated against NetBIOS rules; blank keeps the current one) instead of a clone prefix;
+  - the name and optional domain-join details go to `C:\ArcLogs\GoldImagePrep\InPlaceDeploy.clixml`. The join password is stored as a DPAPI-encrypted `PSCredential` (via `Export-Clixml`), never in plaintext. Stage 2 runs the WebRTC redirector install and the reminders, then renames the machine and joins the domain in one `Add-Computer -NewName` call (3 attempts). If the join fails, it falls back to a plain rename and warns. It then deletes the file and asks before the final reboot.
+
+  The join happens at the end of stage 2, not in stage 1, so it can't break the automatic logon into stage 2. A renamed machine would leave the stored logon domain stale, and domain logon banners or LAPS could block or rotate the stored password. The resume task passes `-InPlace` to stage 2. A manual `-Resume` run also finds the settings file, and a gold-image stage 1 deletes any stale one.
+
+  Phase 1 covers fresh installs only: VMs, plus physical servers and RDSH hosts. For machines already in use, see `Prep-Lite.ps1` below.
+- **Desktop mode in the W11 script, for physical PCs and laptops.** A third answer to the build-mode question, **D**, or the `-Desktop` switch, which implies in place. It builds this PC in place without the VDI-only steps:
+  - Microsoft 365 Apps installs with normal per-user activation (no `SharedComputerLicensing`);
+  - Teams isn't marked as running on a virtual desktop (no `IsWVDEnvironment`);
+  - FSLogix and the WebRTC redirector are skipped;
+  - Remote Desktop is left off (`fDenyTSConnections=1`, firewall rules not opened), because a laptop roams onto untrusted networks. The NLA, TLS and encryption settings still apply, so RDP is hardened if someone turns it on;
+  - the tuning keeps only the privacy/telemetry scheduled tasks (not the defrag task) and the first-logon animation setting. The power plan, hibernation, NTFS, Storage Sense, service, NIC power and default-profile UI changes are skipped, because they hurt a laptop's battery, sleep and offline use.
+
+  BitLocker is left to Intune or GPO, which also back up the recovery key; the script never handles a key. Stage 2 reports whether C: is encrypted. The mode is saved with the in-place settings and passed to stage 2 as `-Resume -Desktop`. A manual `-Resume` also picks it up from the settings file.
+- **`Prep-Lite.ps1`, for machines already in service.** One script for an existing W11 PC or virtual desktop, RDSH or Server, modelled on the Hyper-V Lite script. It detects the machine type (RDSH by the RD Session Host role) and checks it against the build scripts' security baseline:
+  - `-Phase Check` (the default) is read-only. It shows every item that differs and when it takes effect (Now, At reboot, or a named risk question), the endpoint protection state, and reports Remote Desktop and BitLocker;
+  - `-Phase Apply` asks once for the live-safe items, once for the at-reboot items, and once per risk group, with the risk stated: firewall (with the listening ports as evidence; on servers the RDP, WinRM, file sharing and WMI rules are opened first), UAC, NTLMv2 only, TLS 1.0/1.1 off, SMB signing, SMBv1/PowerShell 2.0, Remote Desktop security, account lockout. Every question defaults to No. It then checks again and lists anything a policy may be setting back.
+
+  It never reboots, signs in, installs, or touches accounts, the computer name, domain membership, apps, BitLocker or Remote Desktop on/off. Stricter values already set (a shorter screen lock, a lower lockout threshold) are kept. Tuning is limited to the telemetry/CEIP/Maps/error-report/feedback tasks, the first sign-in animation and the privacy screen. Defender stays on Windows 11. On RDSH and Server it is removed only once SentinelOne or Sophos is installed and running. App removal on Windows 11 stays with the Windows debloat script. It refuses domain controllers, Hyper-V hosts (use `hyperv-standalone`'s Lite) and cluster nodes, and warns on Windows 10 or Server 2016-2022. Logs go to `C:\ArcLogs\WindowsStandard\`. It shares the build scripts' version.
 
 ### Changed
-- **Repository moved to the `Arc-UK-Systems` organisation and renamed `windows-automations`.** The download one-liners now point at `https://raw.githubusercontent.com/Arc-UK-Systems/windows-automations/main/...`. GitHub redirects the old `Arc-hub-tech/Automations` URLs, so a one-liner saved elsewhere keeps working, but it now depends on that redirect - use the new URL. `$ScriptVersion` is `1.7.1` on all three, bumped in lockstep.
+- **Build scripts renamed** now that they do more than make a template: `Prep-W11-VDI-GoldenImage.ps1` is now `Prep-W11.ps1`, `Prep-WS2025-RDSH-Template.ps1` is `Prep-WS2025-RDSH.ps1`, and `Prep-WS2025-Server-Template.ps1` is `Prep-WS2025-Server.ps1`. The log file names follow. After the v1.8 release, a one-liner saved with an old name gets a 404 from `main`: use the new one-liners in the README or the guide. The log folder `C:\ArcLogs\GoldImagePrep\` is unchanged.
+- **Folder renamed from `gold-image/` to `windows-build/`**, to match the "Windows build standard" name: it now holds the in-place and existing-machine scripts as well as gold-image prep. The one-liner URLs change with it (`.../windows-automations/main/windows-build/...` after v1.8). GitHub doesn't redirect file paths, so saved `/gold-image/` one-liners stop working at the same release as the script renames. Internal names stay: the `C:\ArcLogs\GoldImagePrep\` log folder, the `ArcGoldImageResume` task and the guide's file name.
+- **Engineer guide renamed "Windows build standard: gold image or in place"** (Confluence page 1511489537, same page and link) now that the scripts also build in place. It gains a "Deploying one machine in place" section and a "What's planned" table. The README heading and the guide name in each script's help follow it. The script file names and the one-liner URLs didn't change with the guide (see the renames below).
+- **Repository moved to the `Arc-UK-Systems` organisation and renamed `windows-automations`.** The `/develop/` one-liners and fetch URLs now point at `https://raw.githubusercontent.com/Arc-UK-Systems/windows-automations/main/...`. GitHub redirects the old `Arc-hub-tech/Automations` URLs, so anything saved elsewhere keeps working, but it now depends on that redirect - use the new URL. The same change went to `main` as v1.7.1 / v0.2.2 / v1.0.1.
+- **Script header help brought up to date with v1.7 (all three scripts).** The comment-based headers still described the pre-v1.4 flow ("reboot, verify, then sysprep", "a reboot is required after this script", stage 2 resuming "at your next logon"). The step lists also covered only part of what each script does: W11 listed 7 of its steps and left out FSLogix, BitLocker, hardening, tuning and the answer file. The headers now give:
+  - the full stage-1 step list in run order, plus stage 2 (WebRTC redirector on W11 and RDSH, appx re-sweep, BitLocker check, Sentinel reminder, sysprep prompt);
+  - the automatic reboot and auto-logon into stage 2;
+  - the domain-join and prefix questions;
+  - the stop-on-error behaviour, and that only 7-Zip and SumatraPDF come from winget;
+  - the correct location of the RDS licensing block, and a pointer to the engineer guide.
+
+  `Get-Help` now works on the scripts. It never did before: free text (the "BEFORE YOU RUN" banner) came before the first help keyword, so PowerShell ignored the whole block. Each block now starts with `.DESCRIPTION`. Comments only, no behaviour change. `README.md` now matches as well:
+  - the intro describes the two-stage, self-rebooting flow instead of "run once, then sysprep";
+  - a "Before you start" note (fresh install, sign in as the named local admin);
+  - the questions, the stop-on-error behaviour and the RDS licensing note;
+  - a pointer to `Get-Help`;
+  - version examples updated to 1.8;
+  - a stale "see CHANGELOG `[Unreleased]`" reference now points to `[v1.4]`.
 
 ## [v1.7] - 2026-10-14
 
