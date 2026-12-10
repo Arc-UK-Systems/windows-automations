@@ -15,7 +15,7 @@ _Work in progress on the `develop` branch. `$ScriptVersion` is `1.8.0-dev` here;
 
   The join happens at the end of stage 2, not in stage 1, so it can't break the automatic logon into stage 2. A renamed machine would leave the stored logon domain stale, and domain logon banners or LAPS could block or rotate the stored password. The resume task passes `-InPlace` to stage 2. A manual `-Resume` run also finds the settings file, and a gold-image stage 1 deletes any stale one.
 
-  Phase 1 covers fresh installs only: VMs, plus physical servers and RDSH hosts. Support for machines already in use is a planned follow-up.
+  Phase 1 covers fresh installs only: VMs, plus physical servers and RDSH hosts. For machines already in use, see `ArcWindowsStandard-Lite.ps1` below.
 - **Desktop mode in the W11 script, for physical PCs and laptops.** A third answer to the build-mode question, **D**, or the `-Desktop` switch, which implies in place. It builds this PC in place without the VDI-only steps:
   - Microsoft 365 Apps installs with normal per-user activation (no `SharedComputerLicensing`);
   - Teams isn't marked as running on a virtual desktop (no `IsWVDEnvironment`);
@@ -24,6 +24,11 @@ _Work in progress on the `develop` branch. `$ScriptVersion` is `1.8.0-dev` here;
   - the tuning keeps only the privacy/telemetry scheduled tasks (not the defrag task) and the first-logon animation setting. The power plan, hibernation, NTFS, Storage Sense, service, NIC power and default-profile UI changes are skipped, because they hurt a laptop's battery, sleep and offline use.
 
   BitLocker is left to Intune or GPO, which also back up the recovery key; the script never handles a key. Stage 2 reports whether C: is encrypted. The mode is saved with the in-place settings and passed to stage 2 as `-Resume -Desktop`. A manual `-Resume` also picks it up from the settings file.
+- **`ArcWindowsStandard-Lite.ps1`, for machines already in service.** One script for an existing W11 PC or virtual desktop, RDSH or Server, modelled on the Hyper-V Lite script. It detects the machine type (RDSH by the RD Session Host role) and checks it against the build scripts' security baseline:
+  - `-Phase Check` (the default) is read-only. It shows every item that differs and when it takes effect (Now, At reboot, or a named risk question), the endpoint protection state, and reports Remote Desktop and BitLocker;
+  - `-Phase Apply` asks once for the live-safe items, once for the at-reboot items, and once per risk group, with the risk stated: firewall (with the listening ports as evidence; on servers the RDP, WinRM, file sharing and WMI rules are opened first), UAC, NTLMv2 only, TLS 1.0/1.1 off, SMB signing, SMBv1/PowerShell 2.0, Remote Desktop security, account lockout. Every question defaults to No. It then checks again and lists anything a policy may be setting back.
+
+  It never reboots, signs in, installs, or touches accounts, the computer name, domain membership, apps, BitLocker or Remote Desktop on/off. Stricter values already set (a shorter screen lock, a lower lockout threshold) are kept. Tuning is limited to the telemetry/CEIP/Maps/error-report/feedback tasks, the first sign-in animation and the privacy screen. Defender stays on Windows 11. On RDSH and Server it is removed only once SentinelOne or Sophos is installed and running. App removal on Windows 11 stays with the Windows debloat script. It refuses domain controllers, Hyper-V hosts (use `hyperv-standalone`'s Lite) and cluster nodes, and warns on Windows 10 or Server 2016-2022. Logs go to `C:\ArcLogs\WindowsStandard\`. It shares the build scripts' version.
 
 ### Changed
 - **Engineer guide renamed "Windows build standard: gold image or in place"** (Confluence page 1511489537, same page and link) now that the scripts also build in place. It gains a "Deploying one machine in place" section and a "What's planned" table. The README heading and the guide name in each script's help follow it. Script file names, the `gold-image/` folder and the one-liner URLs are unchanged.

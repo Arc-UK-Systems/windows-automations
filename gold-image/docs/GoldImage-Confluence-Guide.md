@@ -12,7 +12,9 @@
 >
 > → **Or build one machine in place (from v1.8, in testing):** the same build on a single machine that goes straight into service, with no sysprep and no cloning. It gets its final name and domain join at the end of stage 2.
 >
-> → **For fresh installs only:** the server scripts remove Defender and every script changes security settings, so never run one on a machine already in service. For a PC in use, see "Windows debloat and cleanup".
+> → **The build scripts are for fresh installs only:** the server scripts remove Defender and every script changes security settings, so never run one on a machine already in service.
+>
+> → **For a machine already in service (from v1.8, in testing):** a separate Lite script checks it against the same security baseline and applies what's missing only when you say so, without rebuilding it or rebooting. See "Existing machines: the Lite check".
 
 > **Status:** version 1.7 on the main branch, released 14 October 2026. All three templates were tested end to end on Hyper-V lab VMs: stage 1, the automatic reboot, stage 2, sysprep and a cloned first boot. The VMware Tools step, domain join and the winget apps were not part of that test; domain join last passed on a real W11 clone in July 2026. Check those on the first VMware build and report anything unexpected to the script owner.
 
@@ -25,6 +27,7 @@
 | W11 VDI | `Prep-W11-VDI-GoldenImage.ps1` | Windows 11 virtual desktops |
 | WS2025 RDSH | `Prep-WS2025-RDSH-Template.ps1` | Windows Server 2025 multi-user session hosts |
 | WS2025 Server | `Prep-WS2025-Server-Template.ps1` | Windows Server 2025 member, application and file servers. No Office, Teams or FSLogix |
+| Existing machine | `ArcWindowsStandard-Lite.ps1` | A W11 PC or virtual desktop, RDSH or server already in service (from v1.8) |
 
 ## Scope
 
@@ -117,7 +120,7 @@ From v1.8 (in testing on develop), each script can build the machine it runs on 
 |---|---|
 | Several machines from one build, or a pool you'll grow later | Gold image |
 | A single machine, built once | In place |
-| A machine already in service | Neither: see "Windows debloat and cleanup" |
+| A machine already in service | Neither: use the Lite check, below |
 
 Start from a fresh install, signed in as the admin account to keep, the same as for a gold image. In place works on VMs and on physical servers and session hosts. For W11, in place is the VDI build (shared computer activation, Teams for virtual desktops, FSLogix), for virtual desktops. For a physical PC or laptop, use desktop mode, below.
 
@@ -187,6 +190,63 @@ The script doesn't turn on BitLocker, so it never handles a recovery key. Intune
 | `C:\Windows\Panther\unattend.xml` | Not present |
 | Sentinel (RDSH and Server) | Enrolled before the machine goes into service |
 | BitLocker (desktop mode) | On, with the recovery key backed up to AD or Entra |
+
+## Existing machines: the Lite check
+
+From v1.8 (in testing on develop), `ArcWindowsStandard-Lite.ps1` brings a machine that's already in service up to the build standard's security baseline, without rebuilding it. One script covers W11 PCs and virtual desktops, RDSH and servers; it detects which from the operating system and the RD Session Host role.
+
+### What it changes, and what it never touches
+
+→ **Checks and applies:** the security baseline (see "Security baseline", below) and a small, safe part of the tuning: the telemetry, error-report, Maps and feedback tasks, the first sign-in animation and the privacy settings screen. A stricter setting already in place, such as a shorter screen lock or a lower lockout threshold, is kept.
+
+→ **Never touches:** accounts, the computer name, domain membership, apps (Office, Teams, FSLogix, WebRTC), BitLocker or whether Remote Desktop is on. It reports Remote Desktop and BitLocker, and changes neither.
+
+→ **Never reboots** or signs in by itself. Anything that needs a reboot is listed, for you to plan.
+
+→ **Defender:** stays on W11. On RDSH and servers it's removed only once SentinelOne or Sophos is installed and running, so a live server is never left without antivirus.
+
+→ **W11 apps:** removing consumer apps stays with "Windows debloat and cleanup".
+
+→ **Refuses** domain controllers, because lockout, NTLM and SMB signing changes there affect the whole domain. It also refuses Hyper-V hosts and cluster nodes, which have their own scripts.
+
+### Running it
+
+Open PowerShell as Administrator on the machine and paste this as a single line. It saves the script next to its logs and runs a read-only check:
+
+```
+[Net.ServicePointManager]::SecurityProtocol='Tls12'; $p="$env:SystemDrive\ArcLogs\WindowsStandard\ArcWindowsStandard-Lite.ps1"; md (Split-Path $p) -Force|Out-Null; irm https://raw.githubusercontent.com/Arc-UK-Systems/windows-automations/develop/gold-image/ArcWindowsStandard-Lite.ps1 -OutFile $p; Set-ExecutionPolicy Bypass -Scope Process -Force; & $p -Phase Check
+```
+
+Check lists every setting that differs from the standard, with its current and wanted value, and when it takes effect:
+
+| When | Meaning |
+|---|---|
+| Now | Safe to apply on a machine in use |
+| At reboot | Set now, takes effect at the next reboot |
+| Ask | Can interrupt service, so Apply asks about it on its own, with the risk |
+
+When the change is approved, run the saved script with Apply. On a server, use the console if you can, in case the firewall item cuts off something unexpected:
+
+```
+Set-ExecutionPolicy Bypass -Scope Process -Force; & "$env:SystemDrive\ArcLogs\WindowsStandard\ArcWindowsStandard-Lite.ps1" -Phase Apply
+```
+
+Apply asks once for the Now items, once for the At reboot items, then about each risk on its own. Every question defaults to no.
+
+| Risk question | What can break |
+|---|---|
+| Turn the firewall on | Inbound traffic without a rule: line-of-business apps, agents, backup and monitoring on their own ports. It lists the listening ports first, and on servers opens the Remote Desktop, WinRM, file sharing and WMI rules before turning the firewall on |
+| UAC turned back on | Apps and scripts that expect to run elevated without a prompt |
+| NTLMv2 only | Old NAS boxes, scanners and copiers, and legacy apps using LM or NTLMv1 |
+| SSL 3.0, TLS 1.0 and TLS 1.1 off | Software that only speaks TLS 1.0 or 1.1, including older .NET apps, old SQL Server clients and old agents. The change most likely to break a line-of-business app |
+| SMB signing required | Older NAS boxes, scan-to-folder copiers and old Samba clients |
+| SMBv1 (and PowerShell 2.0 on W11) removed | Anything still using SMBv1 or PowerShell 2.0 |
+| Remote Desktop security | Old thin clients and RDP clients without Network Level Authentication |
+| Account lockout | Local service accounts still using an old password |
+
+It then checks again and lists anything still different. On a domain-joined or Intune-enrolled machine, a policy can put a value back at its next refresh: run `gpupdate /target:computer /force`, then Check again. Anything still listed is set by GPO or Intune, so change it there.
+
+The log is in `C:\ArcLogs\WindowsStandard\`.
 
 ## What the script does
 
@@ -346,7 +406,7 @@ When you move to a new Windows build, check the answer file with Windows System 
 | In-place deploy for fresh installs: VMs, physical servers and session hosts | v1.8, in testing on develop |
 | `Get-Help .\<script>.ps1 -Full` shows each script's full step list | v1.8, on develop |
 | W11 desktop mode for physical PCs and laptops: no shared computer activation, Teams VDI setting, FSLogix or VDI tuning | v1.8, in testing on develop |
-| In-place support for machines already in use, with safety checks | Planned |
+| Lite check for machines already in service: W11, RDSH and servers | v1.8, in testing on develop |
 
 ## Reference
 
@@ -356,4 +416,4 @@ When you move to a new Windows build, check the answer file with Windows System 
 | Change history | `gold-image/CHANGELOG.md` |
 | Branching, release process and WSIM steps | `gold-image/README.md` |
 | This guide's source | `gold-image/docs/GoldImage-Confluence-Guide.md` |
-| For PCs already in use | "Windows debloat and cleanup" in this space |
+| For consumer apps on PCs already in use | "Windows debloat and cleanup" in this space |

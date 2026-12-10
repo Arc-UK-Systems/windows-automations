@@ -7,6 +7,7 @@ Prep scripts that turn a freshly-installed VM into a sysprep-ready golden image 
 | `Prep-W11-VDI-GoldenImage.ps1` | Windows 11 VDI desktops |
 | `Prep-WS2025-RDSH-Template.ps1` | Windows Server 2025 RDSH (session hosts) |
 | `Prep-WS2025-Server-Template.ps1` | Windows Server 2025 general server template |
+| `ArcWindowsStandard-Lite.ps1` | Machines **already in service** (W11, RDSH or Server): check against the security baseline, apply on request, never reboots. See [Existing machines](#existing-machines-lite) |
 
 Each script runs on a fresh template VM, in an elevated PowerShell session, in **two stages**. **Stage 1** prompts for the standing-admin password and optional domain-join / computer-naming details, installs the standard app set, debloats, hardens a baseline, tunes performance and writes a sysprep answer file to `C:\Windows\Panther\unattend.xml`, then **reboots itself**. **Stage 2** starts on its own after an automatic sign-in, finishes off and **prompts before running sysprep /generalize**. You then clone the generalised VM. 7-Zip and SumatraPDF come from winget (skipped with a warning if winget isn't on the image); Office, Teams, the WebRTC redirector and FSLogix come from Microsoft's evergreen links.
 
@@ -55,7 +56,7 @@ All three scripts use the same **two-stage, download-then-run** flow.
 
 From 1.8.0-dev, each script can build **this** machine for service instead of making a template. The first question at the start of stage 1 is the build mode: **G** gold image (the default) or **I** in place. To skip the question, add `-InPlace` to the end of the one-liner (`... & $p -InPlace`).
 
-The starting point is the same as for a gold image: a fresh Windows install, with you signed in as the local admin to keep. Running it on a machine that's already in use isn't supported yet. W11 in place is still the VDI build, for virtual desktops.
+The starting point is the same as for a gold image: a fresh Windows install, with you signed in as the local admin to keep. For a machine that's already in use, use the Lite script below. W11 in place is still the VDI build, for virtual desktops.
 
 **W11 on a physical PC or laptop:** answer **D** (desktop) to the build-mode question, or add `-Desktop`. It's in place, but without the VDI-only steps: Office uses normal activation instead of shared computer licensing, Teams isn't marked as VDI, FSLogix and the WebRTC redirector are skipped, Remote Desktop is left off, and the tuning keeps only the privacy/telemetry tasks. BitLocker is left for Intune or GPO to turn on and back up; stage 2 reports whether C: is encrypted.
 
@@ -66,6 +67,22 @@ In place, the script:
 - **asks for the machine's full computer name** (blank keeps the current one) instead of a clone prefix, plus the same optional domain join (OU checked against AD).
 
 The name and join details are saved for stage 2 in `C:\ArcLogs\GoldImagePrep\InPlaceDeploy.clixml`, with the join password DPAPI-encrypted to the standing admin. Stage 2 installs the WebRTC redirector (W11/RDSH) and shows the reminders (enrol Sentinel on RDSH/Server, verify Office/Teams on W11/RDSH). It then renames the machine and joins the domain in one step (`Add-Computer -NewName`), deletes the settings file, and asks before the final reboot. The join runs at the end of stage 2 rather than in stage 1 because a domain join before the reboot would break the automatic logon into stage 2. If the join fails, the script warns, still renames the machine, and leaves the join for you to do by hand. If stage 2 doesn't start by itself, run the saved script with `-Resume -InPlace`.
+
+## Existing machines (Lite)
+
+`ArcWindowsStandard-Lite.ps1` brings a machine that's **already in service** up to the same security baseline, without rebuilding it. One script for W11 (PCs and virtual desktops), RDSH and Server; it detects which. Check is read-only:
+
+```powershell
+[Net.ServicePointManager]::SecurityProtocol='Tls12'; $p="$env:SystemDrive\ArcLogs\WindowsStandard\ArcWindowsStandard-Lite.ps1"; md (Split-Path $p) -Force|Out-Null; irm https://raw.githubusercontent.com/Arc-UK-Systems/windows-automations/develop/gold-image/ArcWindowsStandard-Lite.ps1 -OutFile $p; Set-ExecutionPolicy Bypass -Scope Process -Force; & $p -Phase Check
+```
+
+When the change is approved, run the saved copy with `-Phase Apply`. It asks once for the live-safe items, once for the items that wait for a reboot, and once per risk group (firewall, UAC, NTLM, TLS, SMB signing, SMBv1, Remote Desktop security, lockout), with the risk stated. Every question defaults to No.
+
+- **Never** reboots, signs in by itself, installs anything, or changes accounts, the computer name, domain membership, apps, BitLocker or whether Remote Desktop is on.
+- **Defender:** stays on W11. On RDSH and Server it's removed only once SentinelOne or Sophos is installed and running.
+- **W11 apps:** consumer app removal stays with the Windows debloat script.
+- **Refuses** domain controllers, Hyper-V hosts (use `hyperv-standalone/ArcHyperVHost-Lite.ps1`) and cluster nodes.
+- **Policy wins:** on a domain-joined or Intune-enrolled machine, run `gpupdate /target:computer /force` after Apply and Check again; anything still listed is set by policy.
 
 ## Validating the answer file in WSIM before sysprep
 
