@@ -412,8 +412,8 @@ When you move to a new Windows build, check the answer file with Windows System 
 
 | Item | Location |
 |---|---|
-| Scripts | `windows-build/` in the Arc-UK-Systems/windows-automations repository on GitHub, main branch |
-| Change history | `windows-build/CHANGELOG.md` |
-| Branching, release process and WSIM steps | `windows-build/README.md` |
-| This guide's source | `windows-build/docs/GoldImage-Confluence-Guide.md` |
+| Scripts | [windows-build on GitHub](https://github.com/Arc-UK-Systems/windows-automations/tree/main/windows-build), in the Arc-UK-Systems/windows-automations repository, main branch |
+| Change history | [CHANGELOG.md](https://github.com/Arc-UK-Systems/windows-automations/blob/main/windows-build/CHANGELOG.md) |
+| Branching, release process and WSIM steps | [README.md](https://github.com/Arc-UK-Systems/windows-automations/blob/main/windows-build/README.md) |
+| This guide's source | [docs/GoldImage-Confluence-Guide.md](https://github.com/Arc-UK-Systems/windows-automations/blob/main/windows-build/docs/GoldImage-Confluence-Guide.md) |
 | For consumer apps on PCs already in use | "Windows debloat and cleanup" in this space |

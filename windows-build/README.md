@@ -1,15 +1,19 @@
-# Windows build standard (gold image prep)
+# Windows build standard
 
-Prep scripts that turn a freshly-installed VM into a sysprep-ready golden image for cloning, or (from v1.8) build a single machine **in place** and put it straight into service with no sysprep. See [In-place deploy](#in-place-deploy-no-sysprep).
+Arc's standard Windows build, as PowerShell scripts. Every build ends with the same security baseline. There are three ways to use them:
 
-| Script | Target |
+- **Gold image:** turn a fresh install into a sysprep-ready template, then clone it. Each clone renames itself and joins the domain on first boot. See [Gold image: run order](#gold-image-run-order).
+- **In place:** build one fresh machine and put it straight into service, with no sysprep. It gets its final name and domain join at the end of the build. On W11 there's also a **desktop** mode for physical PCs and laptops, without the VDI-only steps. See [In-place deploy](#in-place-deploy-no-sysprep).
+- **Already in service:** check a live machine against the security baseline and apply what's missing on request, without rebuilding or rebooting it. See [Existing machines](#existing-machines-lite).
+
+| Script | For |
 | --- | --- |
-| `Prep-W11.ps1` | Windows 11 VDI desktops |
-| `Prep-WS2025-RDSH.ps1` | Windows Server 2025 RDSH (session hosts) |
-| `Prep-WS2025-Server.ps1` | Windows Server 2025 general server template |
-| `Prep-Lite.ps1` | Machines **already in service** (W11, RDSH or Server): check against the security baseline, apply on request, never reboots. See [Existing machines](#existing-machines-lite) |
+| `Prep-W11.ps1` | Windows 11: VDI desktops (gold image or in place), or a physical PC or laptop (desktop mode) |
+| `Prep-WS2025-RDSH.ps1` | Windows Server 2025 RD Session Hosts (gold image or in place) |
+| `Prep-WS2025-Server.ps1` | Windows Server 2025 member, application and file servers (gold image or in place) |
+| `Prep-Lite.ps1` | Machines **already in service** (W11, RDSH or Server): check against the security baseline, apply on request, never reboots |
 
-Each script runs on a fresh template VM, in an elevated PowerShell session, in **two stages**. **Stage 1** prompts for the standing-admin password and optional domain-join / computer-naming details, installs the standard app set, debloats, hardens a baseline, tunes performance and writes a sysprep answer file to `C:\Windows\Panther\unattend.xml`, then **reboots itself**. **Stage 2** starts on its own after an automatic sign-in, finishes off and **prompts before running sysprep /generalize**. You then clone the generalised VM. 7-Zip and SumatraPDF come from winget (skipped with a warning if winget isn't on the image); Office, Teams, the WebRTC redirector and FSLogix come from Microsoft's evergreen links.
+The three build scripts run on a fresh install, in an elevated PowerShell session, in **two stages**. **Stage 1** asks its questions, installs the standard app set, debloats, applies the security baseline and tunes performance, then **reboots itself**. **Stage 2** starts on its own after an automatic sign-in and finishes off: for a gold image it **asks before running sysprep /generalize**; in place it renames the machine and joins the domain. 7-Zip and SumatraPDF come from winget (skipped with a warning if winget isn't on the image); Office, Teams, the WebRTC redirector and FSLogix come from Microsoft's evergreen links.
 
 Each script's full step list, in run order, is in its header: `Get-Help .\Prep-W11.ps1 -Full` (from v1.8; earlier versions' help block wasn't picked up by `Get-Help`, so read the top of the file instead).
 
@@ -24,9 +28,9 @@ The download one-liners below are **live**: whatever sits on the branch they poi
 
 **Cutting a release:** `develop` also carries other tools' unreleased work, so cut a release branch from `main`, take `windows-build/` from `develop` (`git checkout develop -- windows-build`), and land it on `main` by PR. As part of the cut, revert the one-liner URLs to `/main/`, drop the `-dev` suffix from `$ScriptVersion` (e.g. `1.8.0-dev` → `1.8`), move `CHANGELOG` `[Unreleased]` → `[vX.Y] - <date>`, and tag `vX.Y`. All four scripts share one version — bump in lockstep.
 
-## Run order
+## Gold image: run order
 
-All three scripts use the same **two-stage, download-then-run** flow.
+All three build scripts use the same **two-stage, download-then-run** flow. This section is the gold-image path; for a single machine, see [In-place deploy](#in-place-deploy-no-sysprep).
 
 **Before you start:** begin from a fresh Windows install on the template VM (Server templates: Desktop Experience, not Server Core) and sign in as the local admin account the image should keep (e.g. XXXAdmin), **not** the built-in Administrator and not a domain account. The script adopts that account as the standing admin and disables the built-in Administrator; run as anyone else, it skips the account step. Snapshot/checkpoint the VM first so a failed step is cheap to retry.
 

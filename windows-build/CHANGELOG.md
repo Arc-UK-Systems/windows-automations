@@ -6,6 +6,10 @@ All notable changes to `Prep-W11.ps1`, `Prep-WS2025-RDSH.ps1`, `Prep-WS2025-Serv
 
 _Work in progress on the `develop` branch. `$ScriptVersion` is `1.9.0-dev` here; the download one-liners point at `/develop/`. On the next release cut these revert to `/main/` and `$ScriptVersion` drops the `-dev` suffix._
 
+### Changed
+- README retitled "Windows build standard", with an opening that covers all three uses (gold image, in place including W11 desktop mode, and the Lite check for machines in service); the gold-image steps are now under "Gold image: run order". Docs only, also patched onto `main` without a version change.
+- Engineer guide: the Reference table links to the folder, changelog, README and guide source on GitHub.
+
 ### Fixed
 - Engineer guide: the example start-up banner now shows `v1.8`, not `v1.7`.
 
