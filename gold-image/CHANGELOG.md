@@ -20,6 +20,7 @@ _Work in progress on the `develop` branch. `$ScriptVersion` is `1.8.0-dev` here;
   - Microsoft 365 Apps installs with normal per-user activation (no `SharedComputerLicensing`);
   - Teams isn't marked as running on a virtual desktop (no `IsWVDEnvironment`);
   - FSLogix and the WebRTC redirector are skipped;
+  - Remote Desktop is left off (`fDenyTSConnections=1`, firewall rules not opened), because a laptop roams onto untrusted networks. The NLA, TLS and encryption settings still apply, so RDP is hardened if someone turns it on;
   - the tuning keeps only the privacy/telemetry scheduled tasks (not the defrag task) and the first-logon animation setting. The power plan, hibernation, NTFS, Storage Sense, service, NIC power and default-profile UI changes are skipped, because they hurt a laptop's battery, sleep and offline use.
 
   BitLocker is left to Intune or GPO, which also back up the recovery key; the script never handles a key. Stage 2 reports whether C: is encrypted. The mode is saved with the in-place settings and passed to stage 2 as `-Resume -Desktop`. A manual `-Resume` also picks it up from the settings file.

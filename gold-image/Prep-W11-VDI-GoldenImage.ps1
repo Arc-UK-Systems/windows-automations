@@ -88,6 +88,7 @@
     shared computer licensing), Teams isn't marked as VDI, FSLogix and the
     WebRTC redirector are skipped, and the tuning keeps only the privacy/
     telemetry scheduled tasks (minus defrag) and the first-logon animation.
+    Remote Desktop is left OFF (the baseline turns it on for VDI).
     BitLocker is left to Intune/GPO; stage 2 reports whether C: is encrypted.
     Engineer guide: gold-image/docs/GoldImage-Confluence-Guide.md (Confluence:
     "Windows build standard: gold image or in place").
@@ -519,7 +520,8 @@ Build complete - no rename or domain join to finish, no reboot needed." -Foregro
 # W11 only: desktop mode (-Desktop, or D) is in place on a PHYSICAL PC or
 # laptop. It also drops the VDI-only steps: Office uses normal activation
 # (no shared computer licensing), Teams isn't marked as VDI, no FSLogix or
-# WebRTC redirector, and only the privacy/telemetry part of the tuning.
+# WebRTC redirector, only the privacy/telemetry part of the tuning, and
+# Remote Desktop left off.
 # BitLocker is left to Intune/GPO; stage 2 reports whether C: is encrypted.
 # ---------------------------------------------------------------
 Write-Host "== Build mode ==" -ForegroundColor Cyan
@@ -1112,15 +1114,25 @@ Set-RegistryValue -Path $sys -Name "InactivityTimeoutSecs" -Value 900
 # rather than the English "Remote Desktop" display name, so it works on any OS
 # language. NLA/TLS/high-encryption are enforced immediately below, so remote
 # access is on but hardened.
-Set-RegistryValue -Path "HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server" -Name "fDenyTSConnections" -Value 0
-try {
-    Enable-NetFirewallRule -Group "@FirewallAPI.dll,-28752" -ErrorAction Stop
-    Write-Host "  Remote Desktop enabled (firewall rules opened)."
-} catch {
-    Write-Warning "  Could not open the Remote Desktop firewall rules - $($_.Exception.Message). Enable manually if RDP access is needed."
+# Desktop mode: Remote Desktop stays OFF (fDenyTSConnections=1, firewall rules
+# left as Windows has them) - a physical PC or laptop roams onto networks where
+# an open RDP listener is a risk, not an admin convenience. The NLA/TLS/
+# encryption settings below still apply, so it's hardened if someone turns it on.
+if ($DeployDesktop) {
+    Set-RegistryValue -Path "HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server" -Name "fDenyTSConnections" -Value 1
+    Write-Host "  physical desktop - Remote Desktop left OFF."
+} else {
+    Set-RegistryValue -Path "HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server" -Name "fDenyTSConnections" -Value 0
+    try {
+        Enable-NetFirewallRule -Group "@FirewallAPI.dll,-28752" -ErrorAction Stop
+        Write-Host "  Remote Desktop enabled (firewall rules opened)."
+    } catch {
+        Write-Warning "  Could not open the Remote Desktop firewall rules - $($_.Exception.Message). Enable manually if RDP access is needed."
+    }
 }
 
-# RDP: require NLA, TLS security layer, high encryption
+# RDP: require NLA, TLS security layer, high encryption (also in desktop mode,
+# so the settings are already hardened if RDP is turned on later)
 $rdp = "HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp"
 Set-RegistryValue -Path $rdp -Name "UserAuthentication" -Value 1
 Set-RegistryValue -Path $rdp -Name "SecurityLayer" -Value 2

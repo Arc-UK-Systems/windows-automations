@@ -169,6 +169,7 @@ The W11 script has a third answer to the first question: D, desktop. To skip the
 | FSLogix agent | Installed, turned off | Not installed |
 | WebRTC redirector, in stage 2 | Installed | Not installed |
 | Performance tuning | Full set | Telemetry, error-report, Maps and feedback tasks off, and the first sign-in animation off. Power plan, hibernation, services, network adapter power saving and display settings are left alone, so battery life, sleep and offline files work as normal |
+| Remote Desktop | On, with Network Level Authentication | Off, because laptops roam onto untrusted networks. Its security settings are still applied, in case it's turned on later |
 | BitLocker | Left as it is | Left as it is. Stage 2 says whether C: is encrypted |
 
 Everything else is the same: the standing admin, consumer apps removed, the security baseline, UK settings, the rename and domain join at the end of stage 2. Defender stays on, as on every W11 build.
@@ -248,7 +249,7 @@ These are the floor, not the ceiling: domain policy or Intune can tighten or ove
 
 → UAC on, using the secure desktop. The screen locks after 15 minutes idle.
 
-→ Remote Desktop on, requiring Network Level Authentication, TLS and high encryption.
+→ Remote Desktop on, requiring Network Level Authentication, TLS and high encryption. In W11 desktop mode it stays off, with the same security settings.
 
 → Accounts lock for 15 minutes after 10 wrong passwords. The Guest account is off.
 
