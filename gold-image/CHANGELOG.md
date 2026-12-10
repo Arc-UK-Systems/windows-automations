@@ -6,7 +6,19 @@ All notable changes to `Prep-W11-VDI-GoldenImage.ps1`, `Prep-WS2025-RDSH-Templat
 
 _Work in progress on the `develop` branch. `$ScriptVersion` is `1.8.0-dev` here; the download one-liners point at `/develop/`. On the v1.8 release cut these revert to `/main/` and `$ScriptVersion` drops to `1.8`._
 
+### Added
+- **In-place deploy mode (all three scripts).** Each script can now build the machine it runs on and put it straight into service, without making a template to sysprep and clone. The first question in stage 1 is the build mode: **G** gold image (the default, unchanged) or **I** in place. The new `-InPlace` switch skips the question. In place:
+  - the admin setup, installs, Defender removal (RDSH/Server), hardening, tuning and the two-stage auto-reboot are unchanged;
+  - the unprovisioned-appx sweep, the BitLocker decrypt plus `PreventDeviceEncryption`, `unattend.xml` and the sysprep prompt are skipped, because they only exist to make an image generalise;
+  - the naming question asks for this machine's full computer name (validated against NetBIOS rules; blank keeps the current one) instead of a clone prefix;
+  - the name and optional domain-join details go to `C:\ArcLogs\GoldImagePrep\InPlaceDeploy.clixml`. The join password is stored as a DPAPI-encrypted `PSCredential` (via `Export-Clixml`), never in plaintext. Stage 2 runs the WebRTC redirector install and the reminders, then renames the machine and joins the domain in one `Add-Computer -NewName` call (3 attempts). If the join fails, it falls back to a plain rename and warns. It then deletes the file and asks before the final reboot.
+
+  The join happens at the end of stage 2, not in stage 1, so it can't break the automatic logon into stage 2. A renamed machine would leave the stored logon domain stale, and domain logon banners or LAPS could block or rotate the stored password. The resume task passes `-InPlace` to stage 2. A manual `-Resume` run also finds the settings file, and a gold-image stage 1 deletes any stale one.
+
+  Phase 1 covers fresh installs only: VMs, plus physical servers and RDSH hosts. A physical-desktop W11 profile (no Shared Computer Licensing, Teams VDI key, FSLogix or VDI tuning) and support for machines already in use are planned follow-ups.
+
 ### Changed
+- **Engineer guide renamed "Windows build standard: gold image or in place"** (Confluence page 1511489537, same page and link) now that the scripts also build in place. It gains a "Deploying one machine in place" section and a "What's planned" table. The README heading and the guide name in each script's help follow it. Script file names, the `gold-image/` folder and the one-liner URLs are unchanged.
 - **Repository moved to the `Arc-UK-Systems` organisation and renamed `windows-automations`.** The `/develop/` one-liners and fetch URLs now point at `https://raw.githubusercontent.com/Arc-UK-Systems/windows-automations/develop/...`. GitHub redirects the old `Arc-hub-tech/Automations` URLs, so anything saved elsewhere keeps working, but it now depends on that redirect - use the new URL. The same change went to `main` as v1.7.1 / v0.2.2 / v1.0.1.
 - **Script header help brought up to date with v1.7 (all three scripts).** The comment-based headers still described the pre-v1.4 flow ("reboot, verify, then sysprep", "a reboot is required after this script", stage 2 resuming "at your next logon"). The step lists also covered only part of what each script does: W11 listed 7 of its steps and left out FSLogix, BitLocker, hardening, tuning and the answer file. The headers now give:
   - the full stage-1 step list in run order, plus stage 2 (WebRTC redirector on W11 and RDSH, appx re-sweep, BitLocker check, Sentinel reminder, sysprep prompt);

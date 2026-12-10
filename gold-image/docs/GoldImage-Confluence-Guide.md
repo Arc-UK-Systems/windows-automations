@@ -1,8 +1,8 @@
-# Gold image template build.
+# Windows build standard: gold image or in place.
 
 > **What this guide covers**
 >
-> Three PowerShell scripts turn a freshly installed VM into a sysprep-ready template for cloning: Windows 11 VDI desktops, Windows Server 2025 RD Session Hosts (RDSH) and general Windows Server 2025 servers.
+> Three PowerShell scripts apply Arc's standard build to a fresh Windows install: Windows 11 VDI desktops, Windows Server 2025 RD Session Hosts (RDSH) and general Windows Server 2025 servers. Each can make a sysprep-ready template for cloning (gold image) or, from v1.8, build a single machine in place.
 >
 > → **Two stages, mostly hands-free:** stage 1 installs and configures, then reboots and signs back in by itself. Stage 2 finishes off and asks before it runs sysprep.
 >
@@ -10,9 +10,13 @@
 >
 > → **A few questions at the start:** the standing admin password, whether clones join a domain, and a computer name prefix. After that, stage 1 runs to the end without stopping.
 >
-> → **For new templates only:** the server scripts remove Defender and every script changes security settings, so never run one on a machine already in service. For a PC in use, see "Windows debloat and cleanup".
+> → **Or build one machine in place (from v1.8, in testing):** the same build on a single machine that goes straight into service, with no sysprep and no cloning. It gets its final name and domain join at the end of stage 2.
+>
+> → **For fresh installs only:** the server scripts remove Defender and every script changes security settings, so never run one on a machine already in service. For a PC in use, see "Windows debloat and cleanup".
 
 > **Status:** version 1.7 on the main branch, released 14 October 2026. All three templates were tested end to end on Hyper-V lab VMs: stage 1, the automatic reboot, stage 2, sysprep and a cloned first boot. The VMware Tools step, domain join and the winget apps were not part of that test; domain join last passed on a real W11 clone in July 2026. Check those on the first VMware build and report anything unexpected to the script owner.
+
+> **Coming in v1.8:** in-place deploy, described in "Deploying one machine in place". It is on the develop branch as 1.8.0-dev and is not yet on main, so the main one-liner below doesn't have it. All three scripts passed in place on Hyper-V lab VMs on 10 December 2026 (rename, failed-join fallback and no-rename paths), and gold-image mode still writes the answer file and stops at the sysprep prompt. A join to a real domain hasn't been tested in place yet. Until the v1.8 release, use the develop one-liner and only on a machine you can rebuild.
 
 ## Which script
 
@@ -61,6 +65,8 @@ The first line of the output and of the log shows the script name and version, f
 
 ### The questions
 
+From v1.8 the first question is the build mode, "Gold image or in place? (G/i)". Press Enter or G for a template; the rest of this section and "Stage 1" and "Stage 2" describe that. For I, see "Deploying one machine in place".
+
 | Question | What to enter |
 |---|---|
 | Password for the account, then Confirm password | The standing admin password. It becomes the account's real password straight away, and the clones use it too. Note it down: LAPS rotates it after deployment, but you need it for console access until then |
@@ -101,6 +107,68 @@ If stage 2 hasn't started within two minutes of the automatic sign-in, run it by
 & 'C:\ArcLogs\GoldImagePrep\Prep-W11-VDI-GoldenImage.ps1' -Resume
 ```
 
+## Deploying one machine in place
+
+From v1.8 (in testing on develop), each script can build the machine it runs on and put it straight into service, instead of making a template. Use it for a one-off server, session host or virtual desktop that won't be cloned. It runs the same build, so the machine ends up to the same standard as a clone.
+
+### When to use it
+
+| Situation | Use |
+|---|---|
+| Several machines from one build, or a pool you'll grow later | Gold image |
+| A single machine, built once | In place |
+| A machine already in service | Neither: see "Windows debloat and cleanup" |
+
+Start from a fresh install, signed in as the admin account to keep, the same as for a gold image. In place works on VMs and on physical servers and session hosts. W11 is still the VDI build (shared computer activation, Teams for virtual desktops, FSLogix), so use it in place on virtual desktops only, not on physical PCs.
+
+### Running it in place
+
+Use the same one-liner, then answer I to the first question. To skip the question, add `-InPlace` to the end of the line: `... & $p -InPlace`. Until the v1.8 release, change `/main/` in the URL to `/develop/`.
+
+| Question | What to enter |
+|---|---|
+| Gold image or in place? | I |
+| Password for the account, then Confirm password | The standing admin password, used once for the automatic sign-in into stage 2. Note it down: LAPS rotates it after deployment |
+| Join a domain? | y or n. For y, the same details as for a gold image; the OU is checked the same way |
+| Computer name for this machine | The machine's full name, up to 15 letters, digits or hyphens. Blank keeps the current name |
+
+### What changes in place
+
+→ **The same:** the admin setup, every install, Defender removal on RDSH and Server, the security baseline, performance tuning and the automatic reboot into stage 2.
+
+→ **Skipped:** the per-user app sweep, the BitLocker decryption and the setting that keeps clones from encrypting, the answer file, and sysprep. They only exist to make a template generalise. BitLocker is left as it is.
+
+→ **The name and domain join** are saved for stage 2 in `C:\ArcLogs\GoldImagePrep\InPlaceDeploy.clixml`. The join password is encrypted so only the standing admin on this machine can read it, never in plain text.
+
+### Stage 2 in place
+
+After the reboot the machine signs in by itself and stage 2:
+
+→ removes the resume task and the temporary automatic sign-in;
+
+→ installs the Remote Desktop WebRTC redirector (W11 and RDSH);
+
+→ reminds you to enrol Sentinel (RDSH and Server) and to check that Office and Teams open (W11 and RDSH);
+
+→ renames the machine and joins the domain in one step, making up to 3 join attempts. If the join fails, it warns, renames the machine anyway and leaves the join for you to do by hand;
+
+→ deletes the saved settings file;
+
+→ asks "Reboot now to finish the rename/domain join? (Y/n)". With no rename or join to do, it says the build is complete and doesn't reboot.
+
+The domain join waits until the end of stage 2 on purpose: joining earlier would stop the automatic sign-in into stage 2. If stage 2 doesn't start, run the saved script with `-Resume -InPlace`.
+
+### Checking an in-place machine
+
+| Check | Expected |
+|---|---|
+| Computer name | The name you entered |
+| Domain membership | Joined, in the right OU, if you asked for a join |
+| `C:\ArcLogs\GoldImagePrep\InPlaceDeploy.clixml` | Gone |
+| `DefaultPassword` under `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon` | Not present |
+| `C:\Windows\Panther\unattend.xml` | Not present |
+| Sentinel (RDSH and Server) | Enrolled before the machine goes into service |
+
 ## What the script does
 
 | Step | W11 VDI | RDSH | Server |
@@ -117,13 +185,13 @@ If stage 2 hasn't started within two minutes of the automatic sign-in, run it by
 | Consumer apps removed | Yes | No | No |
 | Consumer content, Widgets and suggestions turned off | Yes | No | No |
 | "Choose privacy settings" screen skipped for new users | Yes | Yes | Yes |
-| BitLocker off, and kept off on clones | Yes | Yes | Yes |
+| BitLocker off, and kept off on clones (gold image only) | Yes | Yes | Yes |
 | UK regional and time settings | Yes | Yes | Yes |
 | Security baseline | Yes | Yes | Yes |
 | Performance tuning | Full | Full | Server set |
 | Server Manager doesn't open at sign-in | No | Yes | Yes |
 | Temporary files and Windows Update cache cleared | Yes | Yes | Yes |
-| Sysprep answer file written | Yes | Yes | Yes |
+| Sysprep answer file written (gold image only) | Yes | Yes | Yes |
 | WebRTC redirector, in stage 2 | Yes | Yes | No |
 
 ### Apps
@@ -248,6 +316,18 @@ When you move to a new Windows build, check the answer file with Windows System 
 | A clone stops at "Windows could not parse or process unattend answer file" | The answer file has a setting this Windows build doesn't support. Check it in WSIM and tell the script owner |
 | A clone sits at the sign-in screen without renaming | No standing admin was set up, so there's no automatic sign-in. Sign in once and the rename runs |
 | A clone didn't join the domain | Read `ArcDomainJoin.log`: the FAILED line gives the reason. Join it by hand |
+| In place: "domain join FAILED" in stage 2 | The domain couldn't be reached or the join account was refused. The machine was still renamed. Reboot, then join it by hand |
+| In place: stage 2 doesn't start | Run the saved script with `-Resume -InPlace` |
+| In place: "Couldn't read the saved name/domain settings" | The settings file was missing or unreadable, for example after signing in as a different account. Rename and join the machine by hand |
+
+## What's planned
+
+| Item | Status |
+|---|---|
+| In-place deploy for fresh installs: VMs, physical servers and session hosts | v1.8, in testing on develop |
+| `Get-Help .\<script>.ps1 -Full` shows each script's full step list | v1.8, on develop |
+| A W11 profile for physical desktops: no shared computer activation, Teams VDI setting, FSLogix or VDI tuning | Planned |
+| In-place support for machines already in use, with safety checks | Planned, after the desktop profile |
 
 ## Reference
 

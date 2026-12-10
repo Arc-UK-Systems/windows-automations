@@ -1,6 +1,6 @@
-# Gold image prep
+# Windows build standard (gold image prep)
 
-Prep scripts that turn a freshly-installed VM into a sysprep-ready golden image for cloning.
+Prep scripts that turn a freshly-installed VM into a sysprep-ready golden image for cloning, or (from 1.8.0-dev) build a single machine **in place** and put it straight into service with no sysprep. See [In-place deploy](#in-place-deploy-no-sysprep).
 
 | Script | Target |
 | --- | --- |
@@ -12,7 +12,7 @@ Each script runs on a fresh template VM, in an elevated PowerShell session, in *
 
 Each script's full step list, in run order, is in its header: `Get-Help .\Prep-W11-VDI-GoldenImage.ps1 -Full` (from 1.8.0-dev; earlier versions' help block wasn't picked up by `Get-Help`, so read the top of the file instead).
 
-See `CHANGELOG.md` for version history. The engineer guide (Confluence source, "Gold image template build" in the Data Center space) is `docs/GoldImage-Confluence-Guide.md`.
+See `CHANGELOG.md` for version history. The engineer guide (Confluence source, "Windows build standard: gold image or in place" in the Data Center space) is `docs/GoldImage-Confluence-Guide.md`.
 
 ## Branching & releases
 
@@ -50,6 +50,20 @@ All three scripts use the same **two-stage, download-then-run** flow.
    - OOBE is fully skipped (boots straight to sign-in).
    - The rename/domain-join fired — check `C:\Windows\Temp\ArcDomainJoin.log` on the clone.
    - No leftover `DefaultPassword` under `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon`.
+
+## In-place deploy (no sysprep)
+
+From 1.8.0-dev, each script can build **this** machine for service instead of making a template. The first question at the start of stage 1 is the build mode: **G** gold image (the default) or **I** in place. To skip the question, add `-InPlace` to the end of the one-liner (`... & $p -InPlace`).
+
+The starting point is the same as for a gold image: a fresh Windows install, with you signed in as the local admin to keep. Running it on a machine that's already in use isn't supported yet. W11 is still the VDI build, so use it in place on VMs, not physical PCs.
+
+In place, the script:
+
+- **does the same** admin setup, installs, Defender removal (RDSH/Server), hardening and performance tuning, with the same two-stage auto-reboot;
+- **skips** the unprovisioned-appx sweep, the BitLocker decrypt and device-encryption block, the `unattend.xml` answer file and sysprep;
+- **asks for the machine's full computer name** (blank keeps the current one) instead of a clone prefix, plus the same optional domain join (OU checked against AD).
+
+The name and join details are saved for stage 2 in `C:\ArcLogs\GoldImagePrep\InPlaceDeploy.clixml`, with the join password DPAPI-encrypted to the standing admin. Stage 2 installs the WebRTC redirector (W11/RDSH) and shows the reminders (enrol Sentinel on RDSH/Server, verify Office/Teams on W11/RDSH). It then renames the machine and joins the domain in one step (`Add-Computer -NewName`), deletes the settings file, and asks before the final reboot. The join runs at the end of stage 2 rather than in stage 1 because a domain join before the reboot would break the automatic logon into stage 2. If the join fails, the script warns, still renames the machine, and leaves the join for you to do by hand. If stage 2 doesn't start by itself, run the saved script with `-Resume -InPlace`.
 
 ## Validating the answer file in WSIM before sysprep
 

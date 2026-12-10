@@ -29,11 +29,18 @@
     A piped `irm | iex` run still works but cannot auto-reboot/resume - it
     falls back to telling you to reboot and re-run with -Resume.
 
- 3. Early on, the script prompts for a password for the standing admin
+ 3. The first question is the build mode: [G] gold image (prep this VM as
+    a template and sysprep it - the default) or [I] in place (build THIS
+    machine and put it straight into service, no sysprep). Add -InPlace to
+    the end of the one-liner to skip the question. Both start from a fresh
+    install. See "IN-PLACE MODE" under .NOTES for what changes.
+
+ 4. Early on, the script prompts for a password for the standing admin
     account - note it down, you'll need it for console access until LAPS
     rotates it away post-deploy. It then asks whether clones should join a
     domain (domain, OU - checked against AD - and join account) and for a
-    computer-name prefix (up to 8 characters).
+    computer-name prefix (up to 8 characters). In place, it asks for this
+    machine's full computer name instead of a prefix.
 ================================================================
 
 .SYNOPSIS
@@ -75,12 +82,24 @@
     version; Office, Teams, WebRTC and FSLogix come from Microsoft's evergreen links.
     RDS licensing mode/server is intentionally NOT set here - do it via GPO on the clones,
     or uncomment the registry block in the session-host tweaks section.
+    IN-PLACE MODE (-InPlace, or answer I to the first question): the same
+    role, installs, Defender removal, hardening and tuning, but no appx sweep,
+    no BitLocker decrypt or device-encryption block, no unattend.xml and no
+    sysprep. The computer name and domain join are saved (join password
+    DPAPI-encrypted) for stage 2, which installs the WebRTC redirector,
+    reminds you to enrol Sentinel + verify Office/Teams, then renames/joins
+    this machine with Add-Computer and offers the final reboot.
     Engineer guide: gold-image/docs/GoldImage-Confluence-Guide.md (Confluence:
-    "Gold image template build").
+    "Windows build standard: gold image or in place").
 #>
 
 #Requires -RunAsAdministrator
-param([switch]$Resume)   # -Resume = stage 2 (post-reboot): WebRTC redirector, re-sweep appx, then prompt + sysprep
+param(
+    [switch]$Resume,   # -Resume = stage 2 (post-reboot): WebRTC redirector, re-sweep appx, then prompt + sysprep
+    [switch]$InPlace   # -InPlace = deploy THIS machine (no sysprep); skips the "gold image or in place?" question
+)
+# Build mode. Script-scoped so the stage-2 resume task can pass it on.
+$DeployInPlace = [bool]$InPlace
 
 # Version of this script, surfaced in the run banner/transcript so a build log
 # unambiguously records which revision produced an image. Bump in lockstep with
@@ -209,6 +228,11 @@ function ConvertTo-PSStringLiteral {
 # ---------------------------------------------------------------
 $ResumeTaskName = "ArcGoldImageResume"
 $WinlogonKey    = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon"
+# In-place mode only: the computer name and domain-join details collected in
+# stage 1, handed to stage 2, which does the rename/join and deletes the file.
+# Written with Export-Clixml, so the join password is DPAPI-encrypted to the
+# standing admin (the account stage 2 runs as) - never plaintext on disk.
+$InPlaceStateFile = "$env:SystemDrive\ArcLogs\GoldImagePrep\InPlaceDeploy.clixml"
 
 function Invoke-AppxSweep {
     # Remove appx installed for a user but NOT provisioned for all users - the
@@ -225,14 +249,15 @@ function Invoke-AppxSweep {
 
 function Register-GoldImageResume {
     # Schedule this script to relaunch as stage 2 at the next logon, elevated.
+    $resumeArgs = if ($DeployInPlace) { "-Resume -InPlace" } else { "-Resume" }
     if (-not $PSCommandPath) {
         Write-Warning "No script file on disk (looks like an 'irm | iex' run) - cannot auto-resume."
-        Write-Warning "Reboot manually, then re-run the downloaded script with -Resume to finish and sysprep."
+        Write-Warning "Reboot manually, then re-run the downloaded script with $resumeArgs to finish."
         return $false
     }
     try {
         $action    = New-ScheduledTaskAction -Execute "powershell.exe" `
-                        -Argument "-NoProfile -ExecutionPolicy Bypass -WindowStyle Normal -File `"$PSCommandPath`" -Resume"
+                        -Argument "-NoProfile -ExecutionPolicy Bypass -WindowStyle Normal -File `"$PSCommandPath`" $resumeArgs"
         $trigger   = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"
         $principal = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType Interactive -RunLevel Highest
         $settings  = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero)
@@ -261,6 +286,63 @@ function Clear-TemplateAutoLogon {
     Set-ItemProperty    -Path $WinlogonKey -Name AutoAdminLogon -Value "0" -ErrorAction SilentlyContinue
     Remove-ItemProperty -Path $WinlogonKey -Name DefaultPassword -ErrorAction SilentlyContinue
     Remove-ItemProperty -Path $WinlogonKey -Name AutoLogonCount  -ErrorAction SilentlyContinue
+}
+
+function Read-InPlaceComputerName {
+    # In-place mode: the machine's own final name (no random suffix - there is
+    # only one machine). Blank keeps the current name. NetBIOS rules: 1-15
+    # letters, digits or hyphens, not all digits, no leading/trailing hyphen.
+    while ($true) {
+        $n = (Read-Host "  Computer name for this machine (blank = keep '$env:COMPUTERNAME')").Trim()
+        if (-not $n) { return $null }
+        if ($n -match '^(?![0-9]+$)(?!-)[A-Za-z0-9-]{1,15}(?<!-)$') { return $n }
+        Write-Warning "'$n' is not a valid computer name: 1-15 letters, digits or hyphens, not all digits, not starting or ending with a hyphen."
+    }
+}
+
+function Invoke-InPlaceRenameJoin {
+    # In-place stage 2: rename and/or join the domain in one step
+    # (Add-Computer -NewName), using what stage 1 saved. Done at the END of
+    # stage 2, not in stage 1, so a domain join can't break the auto-logon
+    # handoff between the stages (a renamed machine, domain logon banners or
+    # LAPS rotating the admin password would all stop it). Returns $true when
+    # a reboot is needed to finish. A failure warns and carries on: the build
+    # itself is done, and the machine can be joined by hand.
+    param($State)
+    $newName = $State.ComputerName
+    if ($newName -and $newName -ieq $env:COMPUTERNAME) { $newName = $null }
+    if ($State.DomainName) {
+        Write-Host "== Joining $($State.DomainName)$(if ($newName) { " as $newName" }) ==" -ForegroundColor Cyan
+        $params = @{ DomainName = $State.DomainName; Credential = $State.Credential; Force = $true; ErrorAction = 'Stop' }
+        if ($newName)        { $params.NewName = $newName }
+        if ($State.OUPath)   { $params.OUPath  = $State.OUPath }
+        for ($i = 1; $i -le 3; $i++) {
+            try {
+                Add-Computer @params
+                Write-Host "  joined $($State.DomainName)$(if ($newName) { " and renamed to $newName" }) - takes effect at the reboot." -ForegroundColor Green
+                return $true
+            } catch {
+                if ($i -lt 3) {
+                    Write-Warning "  join attempt $i failed: $($_.Exception.Message.Trim()) - retrying in 15 seconds..."
+                    Start-Sleep -Seconds 15
+                } else {
+                    Write-Warning "  domain join FAILED: $($_.Exception.Message.Trim())"
+                    Write-Warning "  The build is complete - join this machine to $($State.DomainName) by hand."
+                }
+            }
+        }
+    }
+    if ($newName) {
+        Write-Host "== Renaming this machine to $newName ==" -ForegroundColor Cyan
+        try {
+            Rename-Computer -NewName $newName -Force -ErrorAction Stop
+            Write-Host "  renamed to $newName - takes effect at the reboot." -ForegroundColor Green
+            return $true
+        } catch {
+            Write-Warning "  rename FAILED: $($_.Exception.Message.Trim()) - rename it by hand."
+        }
+    }
+    return $false
 }
 
 function Install-WebRtcRedirector {
@@ -316,6 +398,46 @@ if ($Resume) {
     Write-Host "== Resuming (stage 2) after reboot ==" -ForegroundColor Cyan
 
     Install-WebRtcRedirector
+
+    # A manual "-Resume" re-run that forgot -InPlace is still in place if
+    # stage 1 left its settings file (a gold-image stage 1 deletes any stale one).
+    if (-not $DeployInPlace -and (Test-Path $InPlaceStateFile)) { $DeployInPlace = $true }
+
+    if ($DeployInPlace) {
+        # In place: no appx sweep, BitLocker check or sysprep - those only
+        # exist to make an image generalise. Remind about what's left, then do
+        # the rename/join stage 1 asked for, then the final reboot.
+        Write-Host "  in-place deploy: no sysprep." -ForegroundColor Cyan
+        Write-Host "`n*** BEFORE THIS MACHINE GOES INTO SERVICE ***" -ForegroundColor Yellow
+        Write-Host "  - Windows Defender was removed - install/enrol Sentinel (this machine has NO AV until then)." -ForegroundColor Yellow
+        Write-Host "  - Verify Office / Teams launch." -ForegroundColor Yellow
+
+        $state = $null
+        if (Test-Path $InPlaceStateFile) {
+            try { $state = Import-Clixml -Path $InPlaceStateFile }
+            catch { Write-Warning "Couldn't read the saved name/domain settings ($InPlaceStateFile): $($_.Exception.Message.Trim()) - rename/join this machine by hand." }
+        }
+        $needReboot = $false
+        if ($state) { $needReboot = Invoke-InPlaceRenameJoin -State $state }
+        Remove-Item -LiteralPath $InPlaceStateFile -Force -ErrorAction SilentlyContinue
+
+        if ($needReboot) {
+            $go = Read-Host "`nReboot now to finish the rename/domain join? (Y/n)"
+            if ($go -notmatch '^[Nn]') {
+                Write-Host "  rebooting - the build is complete." -ForegroundColor Green
+                Stop-Transcript | Out-Null
+                Restart-Computer -Force
+                return
+            }
+            Write-Host "  Skipped. Reboot when ready - the new name/domain takes effect then." -ForegroundColor Yellow
+        } else {
+            Write-Host "`
+Build complete - no rename or domain join to finish, no reboot needed." -ForegroundColor Green
+        }
+        Stop-Transcript | Out-Null
+        return
+    }
+
     Invoke-AppxSweep
 
     if (Get-Command Get-BitLockerVolume -ErrorAction SilentlyContinue) {
@@ -346,6 +468,29 @@ if ($Resume) {
 }
 
 # ---------------------------------------------------------------
+# Build mode. Gold image (the default): prep this VM as a template,
+# then sysprep it for cloning. In place: build THIS machine and put it
+# straight into service - the same installs, hardening and tuning, but
+# no answer file, appx sweep, BitLocker decrypt or sysprep, and the
+# name/domain join is applied to this machine at the end of stage 2.
+# -InPlace skips the question. Fresh installs only, in either mode.
+# ---------------------------------------------------------------
+Write-Host "== Build mode ==" -ForegroundColor Cyan
+if (-not $DeployInPlace) {
+    Write-Host "  [G] Gold image - prep this VM as a template, then sysprep it for cloning"
+    Write-Host "  [I] In place   - build THIS machine and put it straight into service (no sysprep)"
+    $DeployInPlace = (Read-Host "  Gold image or in place? (G/i)") -match '^[Ii]'
+}
+if ($DeployInPlace) {
+    Write-Host "  in place: this machine is built for service - no answer file, no sysprep." -ForegroundColor Green
+} else {
+    Write-Host "  gold image: this VM is prepped as a template and sysprepped at the end." -ForegroundColor Green
+    # A settings file left by an abandoned in-place run would make stage 2
+    # think it is in place - remove it.
+    Remove-Item -LiteralPath $InPlaceStateFile -Force -ErrorAction SilentlyContinue
+}
+
+# ---------------------------------------------------------------
 # 0. Standard local admin account - ADOPTS the currently logged-in
 #    user as the standing admin, so log in as the account the image
 #    should keep (e.g. XXXAdmin) before running. Then disables the
@@ -365,7 +510,11 @@ if (-not $cur) {
     Write-Warning "You are logged in as the BUILT-IN Administrator. Log in as a named admin (e.g. XXXAdmin) instead - the built-in account should end up disabled, not be the standing admin. Skipping account step."
 } else {
     Write-Host "  set a password for '$AdminUser' - it becomes the account's real password now," -ForegroundColor Cyan
-    Write-Host "  and the same value is declared in unattend.xml later so OOBE skips account creation." -ForegroundColor Cyan
+    if ($DeployInPlace) {
+        Write-Host "  and it is used once for the automatic logon into stage 2." -ForegroundColor Cyan
+    } else {
+        Write-Host "  and the same value is declared in unattend.xml later so OOBE skips account creation." -ForegroundColor Cyan
+    }
     Write-Host "  Note it down: LAPS rotates it away after first deploy, but you'll need it for console access before then." -ForegroundColor Cyan
     do {
         $AdminPasswordSecure  = Read-Host -AsSecureString "  Password for $AdminUser"
@@ -404,9 +553,13 @@ if (-not $cur) {
 #    than the classic rename-then-join-separately double reboot.
 #    Both domain join and the naming prefix are optional/independent.
 # ---------------------------------------------------------------
-Write-Host "== Domain join / computer naming (applied at first boot on each clone) ==" -ForegroundColor Cyan
-
-$JoinDomain = (Read-Host "  Join a domain on first boot? (y/N)") -match '^[Yy]'
+if ($DeployInPlace) {
+    Write-Host "== Domain join / computer naming (applied to this machine at the end of stage 2) ==" -ForegroundColor Cyan
+    $JoinDomain = (Read-Host "  Join a domain? (y/N)") -match '^[Yy]'
+} else {
+    Write-Host "== Domain join / computer naming (applied at first boot on each clone) ==" -ForegroundColor Cyan
+    $JoinDomain = (Read-Host "  Join a domain on first boot? (y/N)") -match '^[Yy]'
+}
 $DomainName = $null; $DomainOU = $null; $DomainJoinUser = $null; $DomainJoinPasswordPlain = $null
 if ($JoinDomain) {
     $DomainName     = Read-Host "  Domain FQDN (e.g. corp.contoso.com)"
@@ -435,7 +588,7 @@ if ($JoinDomain) {
             $rootDe.RefreshCache()   # force a real server read - .Guid/.NativeObject do NOT validate existence
         } catch {
             Write-Warning "  Couldn't reach or authenticate to '$DomainName' from this build VM to validate the OU: $($_.Exception.Message.Trim())"
-            Write-Warning "  Skipping OU validation - DOUBLE-CHECK this DN is exactly right, it is baked into every clone: $DomainOU"
+            Write-Warning "  Skipping OU validation - DOUBLE-CHECK this DN is exactly right, the join uses it as typed: $DomainOU"
             break
         }
         try {
@@ -448,21 +601,40 @@ if ($JoinDomain) {
             $DomainOU = Read-Host "  Re-enter target OU distinguished name (blank = default Computers container)"
         }
     }
-    Write-Host "  will join '$DomainName'$(if ($DomainOU) { " (OU: $DomainOU)" }) on each clone's first boot." -ForegroundColor Green
+    Write-Host "  will join '$DomainName'$(if ($DomainOU) { " (OU: $DomainOU)" }) $(if ($DeployInPlace) { 'at the end of stage 2' } else { "on each clone's first boot" })." -ForegroundColor Green
 } else {
-    Write-Host "  skipping domain join - clones stay in a workgroup unless joined manually." -ForegroundColor Yellow
+    Write-Host "  skipping domain join - $(if ($DeployInPlace) { 'this machine stays' } else { 'clones stay' }) in a workgroup unless joined manually." -ForegroundColor Yellow
 }
 
-$NamePrefix = (Read-Host "  Computer name prefix, e.g. XXX-RDS (blank = fully random Windows-generated name)").Trim()
-if ($NamePrefix) {
-    $maxPrefixLen = 15 - 1 - 6   # 15-char NetBIOS limit, minus "-" separator and a 6-char random suffix
-    if ($NamePrefix.Length -gt $maxPrefixLen) {
-        Write-Warning "Prefix '$NamePrefix' too long to fit a 15-char computer name with a random suffix - truncating to '$($NamePrefix.Substring(0, $maxPrefixLen))'."
-        $NamePrefix = $NamePrefix.Substring(0, $maxPrefixLen)
+$NamePrefix = $null; $InPlaceName = $null
+if ($DeployInPlace) {
+    $InPlaceName = Read-InPlaceComputerName
+    if ($InPlaceName) {
+        Write-Host "  will be renamed to $InPlaceName at the end of stage 2." -ForegroundColor Green
+    } else {
+        Write-Host "  keeping the current name, $env:COMPUTERNAME." -ForegroundColor Yellow
     }
-    Write-Host "  each clone will get its own random suffix, e.g. $NamePrefix-A1B2C3 (computed fresh at that clone's first boot, not this run)." -ForegroundColor Green
+    # Hand the name/join details to stage 2 (see $InPlaceStateFile). The join
+    # password goes in as a PSCredential, which Export-Clixml DPAPI-encrypts.
+    $joinCred = $null
+    if ($JoinDomain) {
+        $joinCred = New-Object System.Management.Automation.PSCredential($DomainJoinUser, (ConvertTo-SecureString $DomainJoinPasswordPlain -AsPlainText -Force))
+    }
+    @{ ComputerName = $InPlaceName; DomainName = $DomainName; OUPath = $DomainOU; Credential = $joinCred } |
+        Export-Clixml -Path $InPlaceStateFile -Force
+    $joinCred = $null; $DomainJoinPasswordPlain = $null
 } else {
-    Write-Host "  no prefix given - clones keep Windows' own randomly-generated name$(if ($JoinDomain) { ' when joining the domain' })." -ForegroundColor Yellow
+    $NamePrefix = (Read-Host "  Computer name prefix, e.g. XXX-RDS (blank = fully random Windows-generated name)").Trim()
+    if ($NamePrefix) {
+        $maxPrefixLen = 15 - 1 - 6   # 15-char NetBIOS limit, minus "-" separator and a 6-char random suffix
+        if ($NamePrefix.Length -gt $maxPrefixLen) {
+            Write-Warning "Prefix '$NamePrefix' too long to fit a 15-char computer name with a random suffix - truncating to '$($NamePrefix.Substring(0, $maxPrefixLen))'."
+            $NamePrefix = $NamePrefix.Substring(0, $maxPrefixLen)
+        }
+        Write-Host "  each clone will get its own random suffix, e.g. $NamePrefix-A1B2C3 (computed fresh at that clone's first boot, not this run)." -ForegroundColor Green
+    } else {
+        Write-Host "  no prefix given - clones keep Windows' own randomly-generated name$(if ($JoinDomain) { ' when joining the domain' })." -ForegroundColor Yellow
+    }
 }
 
 # ---------------------------------------------------------------
@@ -711,35 +883,43 @@ if (Test-InstalledProduct -NameLike "Microsoft FSLogix Apps*") {
 
 # ---------------------------------------------------------------
 # 9. Sysprep-readiness sweep: remove appx installed for a user but
-#    not provisioned for all users (classic sysprep validation failure)
+#    not provisioned for all users (classic sysprep validation failure).
+#    Gold image only - in place there is no sysprep to fail.
 # ---------------------------------------------------------------
-Invoke-AppxSweep
+if (-not $DeployInPlace) { Invoke-AppxSweep }
 
 # ---------------------------------------------------------------
 # 10. BitLocker: ensure decrypted, prevent device encryption on clones
 # ---------------------------------------------------------------
 Write-Host "== Checking BitLocker ==" -ForegroundColor Cyan
 
-# BitLocker cmdlets only exist if the BitLocker feature is installed - and if
-# it isn't, the volume can't be encrypted anyway, so just note it and move on.
-if (Get-Command Get-BitLockerVolume -ErrorAction SilentlyContinue) {
-    $blv = Get-BitLockerVolume -MountPoint C: -ErrorAction SilentlyContinue
-    if ($blv -and $blv.VolumeStatus -ne 'FullyDecrypted') {
-        Disable-BitLocker -MountPoint C: -ErrorAction SilentlyContinue | Out-Null
-        $deadline = (Get-Date).AddMinutes(60)
-        do {
-            Start-Sleep -Seconds 15
-            $blv = Get-BitLockerVolume -MountPoint C:
-            Write-Host "  decrypting C: ... status: $($blv.VolumeStatus) ($($blv.EncryptionPercentage)%)"
-        } until ($blv.VolumeStatus -eq 'FullyDecrypted' -or (Get-Date) -gt $deadline)
-        if ($blv.VolumeStatus -ne 'FullyDecrypted') { Write-Warning "C: not fully decrypted - do NOT sysprep yet." }
-    } else {
-        Write-Host "  C: already fully decrypted."
-    }
+# In place: leave BitLocker as it is. The decrypt and the device-encryption
+# block only exist because sysprep refuses an encrypted C: and clones must
+# not self-encrypt.
+if ($DeployInPlace) {
+    Write-Host "  in place - BitLocker left as it is (no decrypt, device encryption not blocked)."
 } else {
-    Write-Host "  BitLocker feature not installed - nothing to decrypt."
+    # BitLocker cmdlets only exist if the BitLocker feature is installed - and if
+    # it isn't, the volume can't be encrypted anyway, so just note it and move on.
+    if (Get-Command Get-BitLockerVolume -ErrorAction SilentlyContinue) {
+        $blv = Get-BitLockerVolume -MountPoint C: -ErrorAction SilentlyContinue
+        if ($blv -and $blv.VolumeStatus -ne 'FullyDecrypted') {
+            Disable-BitLocker -MountPoint C: -ErrorAction SilentlyContinue | Out-Null
+            $deadline = (Get-Date).AddMinutes(60)
+            do {
+                Start-Sleep -Seconds 15
+                $blv = Get-BitLockerVolume -MountPoint C:
+                Write-Host "  decrypting C: ... status: $($blv.VolumeStatus) ($($blv.EncryptionPercentage)%)"
+            } until ($blv.VolumeStatus -eq 'FullyDecrypted' -or (Get-Date) -gt $deadline)
+            if ($blv.VolumeStatus -ne 'FullyDecrypted') { Write-Warning "C: not fully decrypted - do NOT sysprep yet." }
+        } else {
+            Write-Host "  C: already fully decrypted."
+        }
+    } else {
+        Write-Host "  BitLocker feature not installed - nothing to decrypt."
+    }
+    Set-RegistryValue -Path "HKLM:\SYSTEM\CurrentControlSet\Control\BitLocker" -Name "PreventDeviceEncryption" -Value 1
 }
-Set-RegistryValue -Path "HKLM:\SYSTEM\CurrentControlSet\Control\BitLocker" -Name "PreventDeviceEncryption" -Value 1
 
 # ---------------------------------------------------------------
 # 11. UK regional and time settings (applied to system, welcome screen,
@@ -1007,6 +1187,12 @@ Start-Service wuauserv -ErrorAction SilentlyContinue
 #     lingers on disk - but since you already know both passwords from when
 #     you typed them, that's just cleanup, not your only copy.
 # ---------------------------------------------------------------
+# In place there is no sysprep, so no answer file: the name/domain join is
+# done by stage 2 on this machine instead. The block down to "end gold-image
+# answer file" is NOT indented: its here-strings must keep "@ in column 0.
+if ($DeployInPlace) {
+    Write-Host "== In place - no sysprep unattend.xml ==" -ForegroundColor Cyan
+} else {
 Write-Host "== Writing sysprep unattend.xml ==" -ForegroundColor Cyan
 
 $userAccountsXml = ""
@@ -1189,12 +1375,17 @@ $DomainJoinPasswordPlain = $null
 </unattend>
 "@ | Set-Content "C:\Windows\Panther\unattend.xml" -Encoding UTF8
 Write-Host "  written to C:\Windows\Panther\unattend.xml"
+}   # end gold-image answer file
 
 # ---------------------------------------------------------------
 Set-Location -Path $env:SystemDrive\
 Remove-Item $Work -Recurse -Force -ErrorAction SilentlyContinue
 
-Write-Host "`nStage 1 complete (RDSH role, installs, Defender removal, answer file, appx sweep, hardening)." -ForegroundColor Green
+if ($DeployInPlace) {
+    Write-Host "`nStage 1 complete (RDSH role, installs, Defender removal, hardening, tuning)." -ForegroundColor Green
+} else {
+    Write-Host "`nStage 1 complete (RDSH role, installs, Defender removal, answer file, appx sweep, hardening)." -ForegroundColor Green
+}
 $resumeReady = Register-GoldImageResume
 if ($resumeReady) {
     # Temporary one-shot auto-logon so the reboot resumes hands-free. Stage 2
@@ -1204,19 +1395,29 @@ if ($resumeReady) {
         $alPw = [System.Net.NetworkCredential]::new('', $AdminPasswordSecure).Password
         Set-TemplateAutoLogon -User $AdminUser -PlainPassword $alPw
         $alPw = $null
-        Write-Host "This VM will AUTO-LOG-IN as $AdminUser after the reboot and resume stage 2 by itself - no login needed." -ForegroundColor Green
+        Write-Host "This $(if ($DeployInPlace) { 'machine' } else { 'VM' }) will AUTO-LOG-IN as $AdminUser after the reboot and resume stage 2 by itself - no login needed." -ForegroundColor Green
     } else {
         Write-Warning "No standing admin, so no auto-logon: after the reboot, log in manually to trigger stage 2."
     }
-    Write-Host "Stage 2 installs the WebRTC redirector, re-sweeps appx, checks BitLocker, reminds you to enrol Sentinel + verify Office/Teams, then prompts before syspreping." -ForegroundColor Green
-    Write-Host "If stage 2 doesn't auto-start, run:  & '$PSCommandPath' -Resume" -ForegroundColor DarkGray
+    if ($DeployInPlace) {
+        Write-Host "Stage 2 installs the WebRTC redirector, reminds you to enrol Sentinel + verify Office/Teams, then renames/joins this machine and offers the final reboot." -ForegroundColor Green
+        Write-Host "If stage 2 doesn't auto-start, run:  & '$PSCommandPath' -Resume -InPlace" -ForegroundColor DarkGray
+    } else {
+        Write-Host "Stage 2 installs the WebRTC redirector, re-sweeps appx, checks BitLocker, reminds you to enrol Sentinel + verify Office/Teams, then prompts before syspreping." -ForegroundColor Green
+        Write-Host "If stage 2 doesn't auto-start, run:  & '$PSCommandPath' -Resume" -ForegroundColor DarkGray
+    }
     Write-Host "`nRebooting in 15 seconds (required for the RDSH role + Defender removal). Press Ctrl+C to cancel..." -ForegroundColor Yellow
     Stop-Transcript | Out-Null
     Start-Sleep -Seconds 15
     Restart-Computer -Force
 } else {
-    Write-Host "REBOOT this VM (required for RDSH role + Defender removal), then run the downloaded script again with -Resume." -ForegroundColor Yellow
-    Write-Host "Before syspreping: install/enrol Sentinel and verify Office/Teams. Manual sysprep command (sysprep.exe is NOT on PATH):" -ForegroundColor Green
-    Write-Host "  C:\Windows\System32\Sysprep\sysprep.exe /oobe /generalize /shutdown /unattend:C:\Windows\Panther\unattend.xml" -ForegroundColor Green
+    if ($DeployInPlace) {
+        Write-Host "REBOOT this machine (required for RDSH role + Defender removal), then run the downloaded script again with -Resume -InPlace" -ForegroundColor Yellow
+        Write-Host "to finish it. Install/enrol Sentinel and verify Office/Teams before it goes into service." -ForegroundColor Yellow
+    } else {
+        Write-Host "REBOOT this VM (required for RDSH role + Defender removal), then run the downloaded script again with -Resume." -ForegroundColor Yellow
+        Write-Host "Before syspreping: install/enrol Sentinel and verify Office/Teams. Manual sysprep command (sysprep.exe is NOT on PATH):" -ForegroundColor Green
+        Write-Host "  C:\Windows\System32\Sysprep\sysprep.exe /oobe /generalize /shutdown /unattend:C:\Windows\Panther\unattend.xml" -ForegroundColor Green
+    }
     Stop-Transcript | Out-Null
 }
