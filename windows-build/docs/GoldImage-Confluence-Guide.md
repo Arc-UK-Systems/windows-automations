@@ -44,13 +44,13 @@
 
 → **Start from a fresh install.** Install Windows on the VM; for Server, choose Desktop Experience. Don't join the domain: the clones do that.
 
-→ **Sign in as the admin account the image should keep,** for example XXXAdmin. Not the built-in Administrator, and not a domain account. The script adopts the signed-in account as the standing admin and disables the built-in Administrator. Run as anyone else, it skips the account step.
+→ **Sign in as the admin account the image should keep,** for example XXXAdmin. Not the built-in Administrator, and not a domain account. The script adopts the signed-in account as the standing admin and disables the built-in Administrator. Run as anyone else, it skips the account step. If the account doesn't exist yet, create it first, with a password unique to this customer, and store the password in IT Glue.
 
 → **Have the domain details ready** if clones should join a domain: the domain name, the OU distinguished name, and a join account and its password.
 
-→ **Choose the computer name prefix,** up to 8 characters, for example XXX-VDI. Each clone becomes the prefix plus 6 random characters, such as XXX-VDI-A1B2C3.
+→ **Decide how clones are named.** Either a prefix of up to 8 characters, for example XXX-VDI, so each clone becomes the prefix plus 6 random characters, such as XXX-VDI-A1B2C3. Or, from 1.9.0-dev, specific names such as XXX-RDS01 to XXX-RDS08: answer ? to the prefix question, and each clone asks for its name when it first boots.
 
-→ **Plan Sentinel enrolment for RDSH and Server.** Defender is removed, so a clone has no antivirus until Sentinel is enrolled.
+→ **Plan Sentinel enrolment for RDSH and Server.** Defender is removed, so a clone has no antivirus until Sentinel is enrolled. Deploy it from Datto RMM. If the customer's Datto site isn't set up to deploy SentinelOne, ask the security team to set it up before you start.
 
 → **Snapshot or checkpoint the VM first,** so you can go back if a step fails.
 
@@ -72,9 +72,9 @@ The first question is the build mode: G gold image, I in place, and on W11 D des
 
 | Question | What to enter |
 |---|---|
-| Password for the account, then Confirm password | The standing admin password. It becomes the account's real password straight away, and the clones use it too. Note it down: LAPS rotates it after deployment, but you need it for console access until then |
+| Password for the account, then Confirm password | The standing admin password. It becomes the account's real password straight away, and the clones use it too. Use a password unique to this customer and store it in IT Glue: LAPS rotates it after deployment, but you need it for console access until then |
 | Join a domain on first boot? | y or n. For y: the domain name (for example corp.contoso.com), the OU distinguished name (blank for the default Computers container), the join account, and its password twice |
-| Computer name prefix | Up to 8 characters; a longer prefix is shortened. Leave it blank to keep Windows' own random name |
+| Computer name prefix | Up to 8 characters; a longer prefix is shortened. Leave it blank to keep Windows' own random name. From 1.9.0-dev, enter ? for specific names: each clone then opens a window at its first boot asking for its name (1 to 15 letters, digits or hyphens), so someone has to type it at the console |
 | Install 7-Zip and SumatraPDF? (from 1.9.0-dev) | Enter for the default: yes on W11 and RDSH, no on Server. Or add `-CommonApps Yes` or `-CommonApps No` to the one-liner |
 
 The script checks the OU before going on. It signs in to the domain with the join account: if the OU doesn't exist it asks again, which catches typos such as U= for OU=. If the domain can't be reached from the build network, it warns and carries on without checking, so double-check the OU, because every clone uses it.

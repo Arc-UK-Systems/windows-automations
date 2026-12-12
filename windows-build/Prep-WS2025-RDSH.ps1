@@ -553,9 +553,10 @@ function Invoke-SysprepPrompt {
     Write-Host "`n*** BEFORE YOU SYSPREP ***" -ForegroundColor Yellow
     Write-Host "  - Windows Defender was removed, so the image has no AV. Don't install or enrol Sentinel in the image" -ForegroundColor Yellow
     Write-Host "    (every clone would share its agent ID): enrol it on each clone straight after deployment." -ForegroundColor Yellow
+    Write-Host "    Deploy it from Datto RMM. If the site isn't set up to deploy SentinelOne, ask the security team to set it up." -ForegroundColor Yellow
     Write-Host "  - Verify Office / Teams launch." -ForegroundColor Yellow
     Write-Host "  (You can do that in another window - this prompt will wait.)" -ForegroundColor DarkGray
-    Add-TicketNote "Ready to sysprep. Outstanding on each clone: enrol Sentinel (no AV until then)."
+    Add-TicketNote "Ready to sysprep. Outstanding on each clone: enrol Sentinel from Datto RMM (no AV until then)."
 
     # Show the notes now, while they can still be copied: the notes file is
     # deleted when sysprep starts, so it isn't copied into every clone.
@@ -631,6 +632,7 @@ if ($Resume) {
         Write-Host "  in-place deploy: no sysprep." -ForegroundColor Cyan
         Write-Host "`n*** BEFORE THIS MACHINE GOES INTO SERVICE ***" -ForegroundColor Yellow
         Write-Host "  - Windows Defender was removed - install/enrol Sentinel (this machine has NO AV until then)." -ForegroundColor Yellow
+        Write-Host "    Deploy it from Datto RMM. If the site isn't set up to deploy SentinelOne, ask the security team to set it up." -ForegroundColor Yellow
         Write-Host "  - Verify Office / Teams launch." -ForegroundColor Yellow
 
         $state = $null
@@ -647,7 +649,7 @@ if ($Resume) {
             if ($go -notmatch '^[Nn]') {
                 Write-Host "  rebooting - the build is complete." -ForegroundColor Green
                 Add-TicketNote "Build complete - rebooted to finish the rename/domain join."
-                Add-TicketNote "Outstanding: install/enrol Sentinel (no AV until then); verify Office/Teams."
+                Add-TicketNote "Outstanding: install/enrol Sentinel from Datto RMM (no AV until then); verify Office/Teams."
                 Complete-Run
                 Restart-Computer -Force
                 return
@@ -659,7 +661,7 @@ if ($Resume) {
 Build complete - no rename or domain join to finish, no reboot needed." -ForegroundColor Green
             Add-TicketNote "Build complete - no rename or domain join requested."
         }
-        Add-TicketNote "Outstanding: install/enrol Sentinel (no AV until then); verify Office/Teams."
+        Add-TicketNote "Outstanding: install/enrol Sentinel from Datto RMM (no AV until then); verify Office/Teams."
         Complete-Run
         return
     }
@@ -673,6 +675,7 @@ Build complete - no rename or domain join to finish, no reboot needed." -Foregro
         Write-Host "`nBase install complete - RDSH role, apps, Arc baseline hardening and tuning are in place." -ForegroundColor Green
         Write-Host "`n*** NEXT ***" -ForegroundColor Yellow
         Write-Host "  - Windows Defender was removed, so this VM has NO AV. Sentinel is enrolled on each clone after deployment." -ForegroundColor Yellow
+        Write-Host "    Deploy it from Datto RMM. If the site isn't set up to deploy SentinelOne, ask the security team to set it up." -ForegroundColor Yellow
         Write-Host "  - Carry on with your customisations and UAT. If UAT needs domain users, join it for UAT, then leave" -ForegroundColor Yellow
         Write-Host "    the domain and reboot before [S]. Install agents (Sentinel, Datto RMM, backup) on the clones, not here." -ForegroundColor Yellow
         Write-Host "  - When you're done, prep it as a template and sysprep by running this script again and choosing [S]:" -ForegroundColor Yellow
@@ -823,7 +826,7 @@ if (-not $cur) {
     } else {
         Write-Host "  and the same value is declared in unattend.xml later so OOBE skips account creation." -ForegroundColor Cyan
     }
-    Write-Host "  Note it down: LAPS rotates it away after first deploy, but you'll need it for console access before then." -ForegroundColor Cyan
+    Write-Host "  Use a password unique to this customer and store it in IT Glue now: LAPS rotates it after deployment, but you need it for console access until then." -ForegroundColor Cyan
     do {
         $AdminPasswordSecure  = Read-Host -AsSecureString "  Password for $AdminUser"
         $AdminPasswordConfirm = Read-Host -AsSecureString "  Confirm password"
@@ -867,7 +870,7 @@ if (-not $cur) {
 # Base install skips this: the domain/naming answers only matter to the
 # answer file, which [S] writes - so [S] asks them instead.
 $JoinDomain = $false; $DomainName = $null; $DomainOU = $null; $DomainJoinUser = $null; $DomainJoinPasswordPlain = $null
-$NamePrefix = $null; $InPlaceName = $null
+$NamePrefix = $null; $InPlaceName = $null; $AskCloneName = $false
 if ($DeployBase) {
     Write-Host "== Domain join / computer naming - skipped in base install (asked by [S] sysprep prep) ==" -ForegroundColor Cyan
     Add-TicketNote "Domain join / naming: not set by the base install - left in a workgroup (set later by [S] for the clones)."
@@ -927,7 +930,7 @@ if ($DeployBase) {
         Add-TicketNote "Domain join: none requested - $(if ($DeployInPlace) { 'this server stays' } else { 'clones stay' }) in a workgroup."
     }
 
-    $NamePrefix = $null; $InPlaceName = $null
+    $NamePrefix = $null; $InPlaceName = $null; $AskCloneName = $false
     if ($DeployInPlace) {
         $InPlaceName = Read-InPlaceComputerName
         if ($InPlaceName) {
@@ -947,8 +950,14 @@ if ($DeployBase) {
             Export-Clixml -Path $InPlaceStateFile -Force
         $joinCred = $null; $DomainJoinPasswordPlain = $null
     } else {
-        $NamePrefix = (Read-Host "  Computer name prefix, e.g. XXX-RDS (blank = fully random Windows-generated name)").Trim()
-        if ($NamePrefix) {
+        $NamePrefix = (Read-Host "  Computer name prefix, e.g. XXX-RDS (blank = Windows' random name; ? = type each clone's name at its first boot)").Trim()
+        if ($NamePrefix -eq '?') {
+            # Specific names (e.g. XXX-RDS01, XXX-RDS02): each clone's first boot
+            # opens a window asking for its name before the rename/join.
+            $NamePrefix = $null; $AskCloneName = $true
+            Write-Host "  each clone asks for its computer name at its first boot (someone types it at the console), then renames$(if ($JoinDomain) { ' and joins' })." -ForegroundColor Green
+            Add-TicketNote "Clone naming: name typed at each clone's first boot (console), not automatic."
+        } elseif ($NamePrefix) {
             $maxPrefixLen = 15 - 1 - 6   # 15-char NetBIOS limit, minus "-" separator and a 6-char random suffix
             if ($NamePrefix.Length -gt $maxPrefixLen) {
                 Write-BuildWarning "Prefix '$NamePrefix' too long to fit a 15-char computer name with a random suffix - truncating to '$($NamePrefix.Substring(0, $maxPrefixLen))'."
@@ -1654,7 +1663,7 @@ if ($StandingAdminReady) {
     # the plaintext DefaultPassword + AutoAdminLogon from the registry before it
     # reboots, so no auto-logon credential lingers. Only added when there is
     # actual hands-free first-logon work (a rename and/or domain join) to run.
-    if ($JoinDomain -or $NamePrefix) {
+    if ($JoinDomain -or $NamePrefix -or $AskCloneName) {
         $autoLogonXml = @"
 
       <AutoLogon>
@@ -1671,7 +1680,7 @@ if ($StandingAdminReady) {
     $AdminPasswordPlain = $null
 } else {
     Write-Host "  no standing admin was set up in step 0 - skipping account declaration (the account-creation screen may still appear on first boot)." -ForegroundColor Yellow
-    if ($JoinDomain -or $NamePrefix) {
+    if ($JoinDomain -or $NamePrefix -or $AskCloneName) {
         Write-BuildWarning "  no standing admin means no AutoLogon - the rename/domain join will NOT run until someone logs in interactively on the clone."
     }
 }
@@ -1703,7 +1712,7 @@ if ($true) {
 "@)
     $order++
 
-    if ($JoinDomain -or $NamePrefix) {
+    if ($JoinDomain -or $NamePrefix -or $AskCloneName) {
         # Write the actual rename/join logic to a real .ps1 file (the same
         # C:\Windows\Setup\Scripts location Microsoft documents for
         # SetupComplete.cmd - it survives generalize/sysprep fine) instead of
@@ -1723,6 +1732,21 @@ if ($true) {
         $scriptLines.Add('    $suffix  = -join ((48..57) + (65..90) | Get-Random -Count 6 | ForEach-Object { [char]$_ })')
         $scriptLines.Add("    `$prefix  = $(ConvertTo-PSStringLiteral $NamePrefix)")
         $scriptLines.Add('    $newName = if ($prefix) { "$prefix-$suffix" } else { $null }')
+        if ($AskCloneName) {
+            # Specific naming: ask at the console (this window is visible in
+            # that case). NetBIOS rules as for in place; blank keeps the name.
+            # The one-shot auto-logon has already happened: clear its plaintext
+            # password now, not after the prompt, which may wait a long time.
+            $scriptLines.Add('    Remove-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon" -Name DefaultPassword -ErrorAction SilentlyContinue')
+            $scriptLines.Add("    Write-Host 'Name this machine. It is renamed$(if ($JoinDomain) { ' and joined to the domain' }) next, then reboots.'")
+            $scriptLines.Add('    while ($true) {')
+            $scriptLines.Add('        $n = (Read-Host "Computer name (blank = keep $env:COMPUTERNAME)").Trim()')
+            $scriptLines.Add('        if (-not $n) { break }')
+            $scriptLines.Add('        if ($n -match ''^(?![0-9]+$)(?!-)[A-Za-z0-9-]{1,15}(?<!-)$'') { $newName = $n; break }')
+            $scriptLines.Add('        Write-Host "''$n'' is not a valid computer name: 1-15 letters, digits or hyphens, not all digits, not starting or ending with a hyphen." -ForegroundColor Yellow')
+            $scriptLines.Add('    }')
+            $scriptLines.Add('    "$(Get-Date -Format o) name typed at the console: $(if ($newName) { $newName } else { ''(kept '' + $env:COMPUTERNAME + '')'' })" | Out-File C:\Windows\Temp\ArcDomainJoin.log -Append')
+        }
         if ($JoinDomain) {
             $scriptLines.Add("    `$sec    = ConvertTo-SecureString $(ConvertTo-PSStringLiteral $DomainJoinPasswordPlain) -AsPlainText -Force")
             $scriptLines.Add("    `$cred   = New-Object System.Management.Automation.PSCredential($(ConvertTo-PSStringLiteral $DomainJoinUser), `$sec)")
@@ -1772,7 +1796,7 @@ if ($true) {
         $commands.Add(@"
         <SynchronousCommand wcm:action="add">
           <Order>$order</Order>
-          <CommandLine>powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File $joinScriptPath</CommandLine>
+          <CommandLine>powershell.exe -NoProfile -ExecutionPolicy Bypass$(if (-not $AskCloneName) { ' -WindowStyle Hidden' }) -File $joinScriptPath</CommandLine>
           <Description>Rename computer$(if ($JoinDomain) { ' and join domain' }) with a value computed fresh on this clone; logs to C:\Windows\Temp\ArcDomainJoin.log</Description>
         </SynchronousCommand>
 "@)
@@ -1804,7 +1828,7 @@ $DomainJoinPasswordPlain = $null
 </unattend>
 "@ | Set-Content "C:\Windows\Panther\unattend.xml" -Encoding UTF8
 Write-Host "  written to C:\Windows\Panther\unattend.xml"
-Add-TicketNote ("Sysprep answer file written (C:\Windows\Panther\unattend.xml) - OOBE skipped on clones{0}; deleted on each clone's first logon." -f $(if ($JoinDomain -or $NamePrefix) { ', first-boot rename/domain join via C:\Windows\Setup\Scripts\ArcDomainJoin.ps1' } else { '' }))
+Add-TicketNote ("Sysprep answer file written (C:\Windows\Panther\unattend.xml) - OOBE skipped on clones{0}; deleted on each clone's first logon." -f $(if ($JoinDomain -or $NamePrefix -or $AskCloneName) { ', first-boot rename/domain join via C:\Windows\Setup\Scripts\ArcDomainJoin.ps1' } else { '' }))
 }   # end gold-image answer file
 
 # ---------------------------------------------------------------
