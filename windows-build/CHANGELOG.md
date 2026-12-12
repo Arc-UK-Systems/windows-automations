@@ -4,9 +4,14 @@ All notable changes to `Prep-W11.ps1`, `Prep-WS2025-RDSH.ps1`, `Prep-WS2025-Serv
 
 ## [Unreleased]
 
-_Work in progress on the `develop` branch. `$ScriptVersion` is `1.10.0-dev` here; the download one-liners point at `/develop/`. On the next release cut these revert to `/main/` and `$ScriptVersion` drops the `-dev` suffix._
+_Work in progress on the `develop` branch, heading for v2.0. `Prep-Windows.ps1` is `2.0-dev`; the four v1.x scripts are still here at `1.10.0-dev` until it replaces them. The download one-liners point at `/develop/`; on the release cut they revert to `/main/` and the `-dev` suffix is dropped._
+
+### Added
+- **`Prep-Windows.ps1`: one script for every build and existing machines (2.0-dev).** Contributed by an Arc engineer, then reviewed. It replaces `Prep-W11.ps1`, `Prep-WS2025-RDSH.ps1`, `Prep-WS2025-Server.ps1` and `Prep-Lite.ps1` with two questions, or `-Target W11|RDSH|Server|Existing` and `-Mode Gold|InPlace|Desktop|Base|Sysprep|Check|Apply`. It lists what the run will do and asks "Go ahead?" before changing anything. New in it: a static IPv4 for in-place builds (the current settings are the defaults, the last number can be typed on its own, the gateway subnet and an address already in use are checked, applied in stage 2 before the domain join, back to DHCP on failure); the en-GB language pack is optional (`-InstallLanguagePack`); the answer file uses the system's own display language, so a clone from a US ISO doesn't fail OOBE; time is resynced; logs, ticket notes and the stage hand-off move to `C:\ArcLogs\WindowsBuild`.
+- **v1.9 features ported into it:** the standing admin's name is asked (Enter = `arc_local_admin`, or a per-customer name such as XXXAdmin; `-AdminName` skips the question; [S] offers the name its [B] run used), with the IT Glue password wording; 7-Zip and SumatraPDF optional (`-CommonApps`, default yes on W11 and RDSH, no on Server); `?` at the prefix question for specific clone names; [S] checks for a completed [B] (a `BaseInstall.complete` marker), a pending reboot and SentinelOne, Sophos or Datto RMM agents as well as domain membership, then offers to delete UAT profiles; ticket notes are shown before the sysprep prompt and deleted when sysprep starts; gold image stage 2 removes the built-in Administrator's profile and `defaultuser0`; the FSLogix install retries while another install holds Windows Installer; SentinelOne reminders say to deploy it from Datto RMM.
 
 ### Changed
+- **`Prep-Windows.ps1`: Guest is disabled by its well-known SID**, so a renamed or non-English Guest account is found.
 - **Engineer guide: quick start.** A short step-by-step section at the top for each job (gold image, in place, customise then sysprep, Lite check), linking to the detail. The status panel now describes v1.9. The README points to it.
 
 ## [v1.9] - 2026-12-12

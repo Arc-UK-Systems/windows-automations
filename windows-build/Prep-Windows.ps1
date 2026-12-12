@@ -38,15 +38,21 @@
    Server already in production ................. -Target Existing -Mode Check, then -Mode Apply
 
  BUILDS ([1]-[3]): start from a fresh install, logged in as any local admin
- (the built-in Administrator is fine). The script creates the Arc local admin
- 'arc_local_admin' (asks for its password twice), then disables the built-in
- Administrator; stage 2 logs in as arc_local_admin. Elevated PowerShell, then paste
+ (the built-in Administrator is fine). The script asks for the standing local
+ admin's name (Enter = arc_local_admin, or e.g. XXXAdmin) and password, creates
+ it, then disables the built-in Administrator; stage 2 logs in as that account.
+ Use a password unique to the customer and store it in IT Glue. Elevated PowerShell, then paste
  this as ONE line - it saves the script under C:\ArcLogs\WindowsBuild and
  runs it (the stage-2 resume needs a real file on disk, so don't irm|iex):
 
    $p="$env:SystemDrive\ArcLogs\WindowsBuild\Prep-Windows.ps1"; md (Split-Path $p) -Force|Out-Null; irm https://raw.githubusercontent.com/Arc-UK-Systems/windows-automations/main/windows-build/Prep-Windows.ps1 -OutFile $p; Set-ExecutionPolicy Bypass -Scope Process -Force; & $p
 
  Add e.g. -Target RDSH -Mode Base to the end to skip the questions.
+ Add -AdminName XXXAdmin to skip the admin name question, and -CommonApps
+ Yes or No to skip the 7-Zip/SumatraPDF question (default yes on W11 and
+ RDSH, no on Server).
+ Gold image / [S]: answer ? to the name prefix question to type each clone's
+ name at its first boot (e.g. XXX-RDS01..08) instead of a random suffix.
  Add -InstallLanguagePack to also install the en-GB language pack so the
  Windows menus are UK English (5-20 min, may fail on WSUS-managed devices).
  Not needed for time zone, formats, region, keyboard or system locale.
@@ -69,7 +75,7 @@
 .DESCRIPTION
     BUILD STEPS by target (a dash = not done for that target)
                                               W11-VDI  W11-PC  RDSH  Server
-    arc_local_admin created, built-in admin off  x        x      x      x
+    Standing admin created, built-in admin off   x        x      x      x
     Domain join / computer naming                x        x      x      x
     RD Session Host role                         -        -      x      -
     VMware Tools (only on VMware, if outdated)   x        x      x      x
@@ -77,6 +83,7 @@
     Defender PUA + cloud protection on           x        x      -      -
     Microsoft 365 Apps (Shared Computer Lic.)    x(SCL)   x      x(SCL) -
     New Teams machine-wide (VDI flag)            x(VDI)   x      x(VDI) -
+    7-Zip + SumatraPDF via winget (optional)     Y        Y      Y      N
     FSLogix agent (dormant / not configured)     x        -      x      -
     Remote Desktop WebRTC redirector (stage 2)   x        -      x      -
     Consumer appx removed + suggestions off      x        x      -      -
@@ -103,7 +110,9 @@
       [S] Sysprep prep: single stage, no installs. Re-confirms the admin
           password, asks domain/naming for the clones, sweeps appx, decrypts
           BitLocker, cleans up, writes unattend.xml, then the sysprep prompt.
-          Warns if the build was never done or the VM is domain-joined.
+          Warns first if the [B] build was never done, the VM is domain-joined,
+          a reboot is pending or SentinelOne/Sophos/Datto RMM is installed, then
+          offers to delete user profiles left from UAT.
       [C]/[A] Existing machine (Lite): checks the security baseline and, on
           Apply, asks per risk group before changing anything. Never reboots.
 
@@ -111,7 +120,9 @@
     Version is shared with the CHANGELOG; '-dev' suffix while unreleased.
     Logs and ticket notes: C:\ArcLogs\WindowsBuild\.
     Windows Defender is fully removed on RDSH/Server builds - there is NO AV
-    until Sentinel is installed and enrolled. Defender stays on Windows 11.
+    until SentinelOne is deployed from Datto RMM (on each clone, never in a
+    template). Defender stays on Windows 11.
+    Ticket notes are deleted when sysprep starts, so they aren't in every clone.
     RDS licensing and FSLogix profile settings are intentionally NOT set -
     do them by GPO.
     Engineer guide: windows-build/docs/GoldImage-Confluence-Guide.md.
@@ -124,7 +135,10 @@ param(
     [ValidateSet('Gold', 'InPlace', 'Desktop', 'Base', 'Sysprep', 'Check', 'Apply')]
     [string]$Mode,
     [switch]$Resume,    # stage 2 after the stage-1 reboot (started automatically)
-    [switch]$InstallLanguagePack   # builds: also install the en-GB language pack (UK English menus). Slow, may fail on WSUS
+    [switch]$InstallLanguagePack,  # builds: also install the en-GB language pack (UK English menus). Slow, may fail on WSUS
+    [string]$AdminName,            # builds: the standing local admin's name, without asking (default arc_local_admin)
+    [ValidateSet('Ask', 'Yes', 'No')]
+    [string]$CommonApps = 'Ask'    # builds: install 7-Zip and SumatraPDF (Yes/No) without asking
 )
 
 $ScriptVersion = '2.0-dev'
@@ -149,7 +163,10 @@ Set-Location -Path $Work
 [Environment]::CurrentDirectory = $Work
 
 $ResumeTaskName = 'ArcGoldImageResume'
-$StandingAdminName = 'arc_local_admin'   # the Arc local admin every build creates (LAPS-managed after deployment)
+$StandingAdminName = 'arc_local_admin'   # the DEFAULT name offered for the standing local admin (LAPS-managed after deployment)
+# Written when a [B] stage 2 finishes (with the admin's name); [S] checks for it
+# and it is removed when sysprep starts or another build begins.
+$BaseDoneFile   = Join-Path $LogDir 'BaseInstall.complete'
 $WinlogonKey    = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon'
 
 # =====================================================================
@@ -839,6 +856,70 @@ function Invoke-AppxSweep {
     }
 }
 
+function Get-ImageAgents {
+    # Agents that register the machine with their own unique ID. Sysprep doesn't
+    # reset that ID, so an agent in the image is shared by every clone. They
+    # belong on each clone, after deployment.
+    $found = @()
+    if (Get-Service -Name SentinelAgent -ErrorAction SilentlyContinue) { $found += 'SentinelOne' }
+    if (Get-Service -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -like 'Sophos*' }) { $found += 'Sophos' }
+    if (Get-Service -Name CagService -ErrorAction SilentlyContinue) { $found += 'Datto RMM agent' }
+    return $found
+}
+
+function Get-PendingReboot {
+    # Why a reboot is outstanding. Sysprep with servicing or an installer still
+    # waiting for a reboot fails, or generalises a half-finished install.
+    $why = @()
+    if (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending') { $why += 'Windows servicing (CBS)' }
+    if (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired') { $why += 'Windows Update' }
+    $pfro = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager' -Name PendingFileRenameOperations -ErrorAction SilentlyContinue).PendingFileRenameOperations
+    if ($pfro) { $why += 'files an installer replaces at the next restart' }
+    $active  = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\ComputerName\ActiveComputerName' -ErrorAction SilentlyContinue).ComputerName
+    $pending = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\ComputerName\ComputerName' -ErrorAction SilentlyContinue).ComputerName
+    if ($active -and $pending -and $active -ne $pending) { $why += "a computer rename to $pending" }
+    return $why
+}
+
+function Test-WingetInstalled {
+    param([string]$Id)
+    # try/catch: under 'Stop', winget's stderr throws despite 2>$null.
+    try { $result = winget list --id $Id -e --accept-source-agreements 2>$null } catch { return $false }
+    return ($LASTEXITCODE -eq 0) -and ($result -match [regex]::Escape($Id))
+}
+
+function Install-WingetApp {
+    # winget resolves the current version, so no download URL goes stale. A
+    # package that hangs behind a hidden dialog is killed after the timeout.
+    param([string]$Id, [string]$Name, [int]$TimeoutSec = 300, [int]$HeartbeatSec = 30)
+    if (Test-WingetInstalled -Id $Id) {
+        Write-Host "  $Name already installed - skipping." -ForegroundColor Green
+        Add-TicketNote "$Name - already installed."
+        return
+    }
+    Write-Host "  installing $Name ($Id)..."
+    $proc = Start-Process winget -ArgumentList @(
+        'install', '--id', $Id, '-e', '--silent',
+        '--accept-package-agreements', '--accept-source-agreements', '--disable-interactivity'
+    ) -PassThru -WindowStyle Hidden -WorkingDirectory $Work
+    $null = $proc.Handle   # cache the handle now, or PS 5.1 returns a null ExitCode
+    $elapsed = 0
+    while (-not $proc.HasExited -and $elapsed -lt $TimeoutSec) {
+        if ($proc.WaitForExit($HeartbeatSec * 1000)) { break }
+        $elapsed += $HeartbeatSec
+        if ($elapsed -lt $TimeoutSec) { Write-Host "  still installing $Name... (${elapsed}s elapsed)" }
+    }
+    if (-not $proc.HasExited) {
+        Write-Warning "$Name install via winget did not finish within $TimeoutSec s - likely hung. Killed it and continuing; install manually if needed."
+        Start-Process taskkill -ArgumentList '/PID', $proc.Id, '/T', '/F' -Wait -NoNewWindow -WorkingDirectory $Work | Out-Null
+        return
+    }
+    if ($proc.ExitCode -eq 0) {
+        Write-Host "  $Name installed." -ForegroundColor Green
+        Add-TicketNote "$Name - installed (winget)."
+    } else { Write-Warning "$Name install via winget exited with code $($proc.ExitCode) - verify manually." }
+}
+
 function Protect-MachineSecret {
     # DPAPI, LocalMachine scope: readable only on THIS machine (by any local
     # admin process), never off it. Needed because stage 2 runs as the new
@@ -1147,7 +1228,13 @@ function Show-OutstandingReminders {
     # What's left for the engineer, on screen and in the ticket notes.
     param([string]$Heading)
     $items = @()
-    if ($RemovesDefender) { $items += 'Install/enrol Sentinel - Windows Defender was removed, so there is NO AV until then.' }
+    if ($RemovesDefender) {
+        $items += $(if ($SysprepPrep -or $DeployBase) {
+            "Windows Defender was removed, so the image has no AV. Don't install SentinelOne in the image (every clone would share its agent ID): deploy it from Datto RMM on each clone straight after deployment. If the customer's Datto site isn't set up to deploy SentinelOne, ask the security team to set it up."
+        } else {
+            "Deploy SentinelOne from Datto RMM now - Windows Defender was removed, so there is NO AV until then. If the customer's Datto site isn't set up to deploy SentinelOne, ask the security team to set it up."
+        })
+    }
     if ($InstallsOffice)  { $items += 'Verify Office and Teams launch.' }
     if (-not $items) { return }
     Write-Host "`n*** $Heading ***" -ForegroundColor Yellow
@@ -1171,20 +1258,32 @@ function Invoke-SysprepPrompt {
     # End of a gold-image build ([G] stage 2, or [S]). Closes the run either way.
     param([string]$RerunHint)
     Test-BitLockerDecrypted
+    $agents = @(Get-ImageAgents)
+    if ($agents) {
+        Write-Warning ("Installed in the image: {0}. Sysprep doesn't reset their IDs, so every clone would share them - uninstall them (or follow the vendor's golden-image steps) before you answer yes, and install them on each clone instead." -f ($agents -join ', '))
+    }
     Show-OutstandingReminders -Heading 'BEFORE YOU SYSPREP'
     Write-Host '  (You can do those in another window - this prompt will wait.)' -ForegroundColor DarkGray
+
+    # Show the notes now, while they can still be copied: the notes file is
+    # deleted when sysprep starts, so it isn't copied into every clone.
+    Show-TicketNotes
+    Write-Host "  Copy the ticket notes above into the ticket NOW - $TicketNotesFile is deleted when sysprep starts, so it isn't copied into every clone." -ForegroundColor Yellow
+
     Write-Host "`nReady to generalise. This will run:" -ForegroundColor Green
     Write-Host '  C:\Windows\System32\Sysprep\sysprep.exe /oobe /generalize /shutdown /unattend:C:\Windows\Panther\unattend.xml' -ForegroundColor Green
     if ((Read-Host 'Run sysprep /generalize /shutdown now? (y/N)') -match '^[Yy]') {
         Write-Host '  syspreping - the VM shuts down when done. Snapshot/clone the template after it powers off.' -ForegroundColor Cyan
-        Add-TicketNote 'Sysprep /oobe /generalize /shutdown started - snapshot/clone the template after it powers off.'
-        Complete-Run
+        Remove-Item -LiteralPath $BaseDoneFile -Force -ErrorAction SilentlyContinue
+        try { Stop-Transcript | Out-Null } catch { }
+        Remove-Item -LiteralPath $TicketNotesFile -Force -ErrorAction SilentlyContinue
         & C:\Windows\System32\Sysprep\sysprep.exe /oobe /generalize /shutdown /unattend:C:\Windows\Panther\unattend.xml
         return
     }
     Write-Host "  Skipped. When ready, sysprep manually with the command above, or $RerunHint." -ForegroundColor Yellow
-    Add-TicketNote 'Sysprep NOT run (declined at the prompt) - template not yet generalised.'
-    Complete-Run
+    Write-Host "  REMINDER: delete $TicketNotesFile before you sysprep by hand (copy it into the ticket first), or it is copied into every clone." -ForegroundColor Yellow
+    Add-TicketNote 'Sysprep NOT run (declined at the prompt) - template not yet generalised. Delete TicketNotes.txt before syspreping by hand.'
+    try { Stop-Transcript | Out-Null } catch { }
 }
 
 # =====================================================================
@@ -1297,6 +1396,8 @@ if ($Resume) {
 
     if ($DeployBase) {
         Remove-Item -LiteralPath $StateFile -Force -ErrorAction SilentlyContinue
+        # [S] checks for this, and offers this admin's name as its default.
+        Set-Content -LiteralPath $BaseDoneFile -Value "AdminUser=$env:USERNAME" -Encoding ASCII
         Write-Host "`nBase install complete - server left in a workgroup, not sysprepped." -ForegroundColor Green
         Show-OutstandingReminders -Heading 'NEXT'
         Write-Host "  - Customise, snapshot, UAT, revert; don't domain-join it if it will be sysprepped." -ForegroundColor Yellow
@@ -1308,6 +1409,28 @@ if ($Resume) {
 
     # Gold image
     Remove-Item -LiteralPath $StateFile -Force -ErrorAction SilentlyContinue
+    # Signed in as the built-in Administrator for stage 1, its profile would be
+    # copied into every clone. The account is disabled by now, so remove it.
+    $bp = Get-CimInstance Win32_UserProfile | Where-Object { $_.SID -like 'S-1-5-*-500' -and -not $_.Loaded }
+    $ba = Get-LocalUser | Where-Object { $_.SID.Value -like 'S-1-5-*-500' }
+    if ($bp -and $ba -and -not $ba.Enabled) {
+        try {
+            $bp | Remove-CimInstance -ErrorAction Stop
+            Write-Host "  built-in Administrator's profile ($($bp.LocalPath)) removed from the template." -ForegroundColor Green
+            Add-TicketNote "Built-in Administrator's profile ($($bp.LocalPath)) removed from the template."
+        } catch { Write-Warning "Could not remove the built-in Administrator's profile ($($bp.LocalPath)) - $($_.Exception.Message.Trim()). Delete it before sysprep." }
+    }
+    # defaultuser0 is a temporary account Windows setup sometimes leaves behind.
+    $du = Get-LocalUser -Name 'defaultuser0' -ErrorAction SilentlyContinue
+    $dp = Get-CimInstance Win32_UserProfile | Where-Object { $_.LocalPath -like '*\defaultuser0' -and -not $_.Loaded }
+    if ($du -or $dp) {
+        try {
+            if ($dp) { $dp | Remove-CimInstance -ErrorAction Stop }
+            if ($du) { Remove-LocalUser -Name 'defaultuser0' -ErrorAction Stop }
+            Write-Host '  leftover Windows setup account defaultuser0 removed from the template.' -ForegroundColor Green
+            Add-TicketNote "Leftover Windows setup account defaultuser0$(if ($dp) { ' and its profile' }) removed from the template."
+        } catch { Write-Warning "Could not remove defaultuser0 - $($_.Exception.Message.Trim()). Delete its profile before sysprep." }
+    }
     Invoke-AppxSweep   # the reboot can let the Store re-provision packages
     Invoke-SysprepPrompt -RerunHint "re-run this script with -Resume -Target $Target -Mode Gold"
     return
@@ -1430,21 +1553,25 @@ if ($IsServerOS -and $os.ProductType -eq 1) {
 $plan = [System.Collections.Generic.List[string]]::new()
 if ($DeploySysprepOnly) {
     $plan.Add('Installs NOTHING - expects a machine already built with [B]')
-    $plan.Add("Re-confirms the '$StandingAdminName' password (needed for the clones); built-in Administrator stays disabled")
+    $plan.Add("Re-confirms the standing admin's name and password (needed for the clones); built-in Administrator stays disabled")
     $plan.Add('Asks the domain-join and computer-name questions for the clones')
+    $plan.Add('First checks the [B] build was done, no reboot is pending, it is not domain-joined and no SentinelOne/Sophos/Datto RMM agent is installed; offers to delete UAT user profiles')
     $plan.Add('Removes per-user apps that block sysprep, decrypts BitLocker, clears temp files')
     $plan.Add('Writes the sysprep answer file, then ASKS before running sysprep (VM shuts down)')
 } else {
-    $plan.Add("Creates local admin '$StandingAdminName' (asks for its password); disables the built-in Administrator")
+    $plan.Add("Creates the standing local admin (asks its name - Enter = $StandingAdminName - and password); disables the built-in Administrator")
     if ($DeployInPlace) { $plan.Add('Asks for this machine''s name, domain and (optionally) a static IP; sets the IP, then renames/joins it at the end') }
     elseif ($DeployGold) { $plan.Add('Asks the domain-join and naming questions for the clones (applied at their first boot)') }
     else { $plan.Add('No domain join or rename - stays in a workgroup ([S] asks later for the clones)') }
     if ($IsRDSH) { $plan.Add('Installs the Remote Desktop Session Host role') }
     $plan.Add('Installs/updates VMware Tools (only if this is a VMware VM)')
-    if ($RemovesDefender) { $plan.Add('REMOVES Windows Defender - no antivirus until Sentinel is enrolled') } else { $plan.Add('Keeps Windows Defender (turns on potentially-unwanted-app blocking and cloud protection)') }
+    if ($RemovesDefender) { $plan.Add('REMOVES Windows Defender - no antivirus until SentinelOne is deployed from Datto RMM') } else { $plan.Add('Keeps Windows Defender (turns on potentially-unwanted-app blocking and cloud protection)') }
     if ($InstallsOffice) { $plan.Add("Installs Microsoft 365 Apps ($(if ($UsesVdiApps) { 'shared computer licensing' } else { 'normal activation' })) and new Teams") }
     if ($UsesVdiApps) { $plan.Add('Installs the FSLogix agent (not configured) and the Teams WebRTC redirector') }
-    if (-not $InstallsOffice) { $plan.Add('Installs NO applications') }
+    $appsDefault = $Target -ne 'Server'
+    if ($CommonApps -eq 'Yes' -or ($CommonApps -eq 'Ask' -and $appsDefault)) { $plan.Add("$(if ($CommonApps -eq 'Ask') { 'Asks whether to install' } else { 'Installs' }) 7-Zip and SumatraPDF (winget)") }
+    elseif ($CommonApps -eq 'Ask') { $plan.Add('Asks whether to install 7-Zip and SumatraPDF (default no on Server)') }
+    if (-not $InstallsOffice -and $CommonApps -ne 'Yes') { $plan.Add('Installs no other applications') }
     if ($IsW11) { $plan.Add('Removes consumer apps (Xbox, Solitaire, News etc.) and Windows suggestions') }
     $plan.Add("UK time zone, formats, keyboard and region$(if ($InstallLanguagePack) { ' + en-GB language pack' }); time sync")
     $plan.Add("Arc security baseline (CE+/ISO 27001)$(if ($DeployDesktop) { '; Remote Desktop left OFF' } else { '; Remote Desktop ON (NLA)' })")
@@ -1463,14 +1590,22 @@ if ((Read-Host "`n  Go ahead? (Y/n)") -match '^[Nn]') {
 }
 
 Start-TicketNotes "$TargetLabel - $ModeLabel$(if (-not $DeploySysprepOnly) { ' - stage 1' })"
+# A new build of any kind replaces an earlier base install; only [S] reads it.
+if (-not $DeploySysprepOnly) { Remove-Item -LiteralPath $BaseDoneFile -Force -ErrorAction SilentlyContinue }
 
 if ($DeploySysprepOnly) {
-    # [S] expects a built ([B]) VM that hasn't been domain-joined.
+    # [S] expects a finished [B] VM, out of the domain, with nothing waiting for
+    # a reboot and no agent that would give every clone the same identity.
     $issues = @()
+    if (-not (Test-Path $BaseDoneFile)) { $issues += "No completed [B] base install found on this VM ($BaseDoneFile is missing). [S] does NOT do the installs or the baseline." }
     if ($IsRDSH -and -not $rdsRole) { $issues += "The RD Session Host role isn't installed - this doesn't look like a [B] base-install VM (the installs and baseline are NOT done by [S])." }
     if ($InstallsOffice -and -not (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Office\ClickToRun\Configuration' -ErrorAction SilentlyContinue)) { $issues += "Microsoft 365 Apps isn't installed - this doesn't look like a [B] base-install VM." }
     $cs = Get-CimInstance Win32_ComputerSystem
-    if ($cs.PartOfDomain) { $issues += "This VM is joined to $($cs.Domain). Generalising a domain-joined machine isn't supported - leave the domain (back to a workgroup) and reboot first." }
+    if ($cs.PartOfDomain) { $issues += "This VM is joined to $($cs.Domain). Generalising a domain-joined machine isn't supported - leave the domain (back to a workgroup) and reboot first. Delete its computer account in AD afterwards." }
+    $rebootWhy = @(Get-PendingReboot)
+    if ($rebootWhy) { $issues += "A reboot is pending ($($rebootWhy -join '; ')). Sysprep can fail or capture a half-finished install - reboot, then run [S] again." }
+    $agents = @(Get-ImageAgents)
+    if ($agents) { $issues += "Installed: $($agents -join ', '). Sysprep doesn't reset their IDs, so every clone would share them - uninstall them (or follow the vendor's golden-image steps) and install them on each clone instead." }
     if ($issues) {
         $issues | ForEach-Object { Write-Warning "  $_" }
         if ((Read-Host '  Continue anyway? (y/N)') -notmatch '^[Yy]') {
@@ -1479,6 +1614,29 @@ if ($DeploySysprepOnly) {
             Complete-Run
             return
         }
+    }
+    # User profiles left by UAT or customisation are copied into every clone,
+    # with any cached Office/Teams sign-in. Offer to delete them (not the
+    # account running this, and not one that is signed in).
+    $me  = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    $uat = @(Get-CimInstance Win32_UserProfile | Where-Object { -not $_.Special -and $_.SID -ne $me })
+    if ($uat) {
+        Write-Host '  User profiles on this VM besides yours (UAT or customisation):' -ForegroundColor Yellow
+        $uat | ForEach-Object { Write-Host ("    {0}{1}" -f $_.LocalPath, $(if ($_.Loaded) { '  (signed in - sign that user out first)' })) }
+        Write-Host '  Left here, they are copied into every clone, with any cached Office/Teams sign-in.' -ForegroundColor Yellow
+        if ((Read-Host '  Delete these profiles now? (y/N)') -match '^[Yy]') {
+            foreach ($prof in $uat) {
+                if ($prof.Loaded) { Write-Warning "Profile $($prof.LocalPath) is in use - not deleted. Sign that user out and delete it before sysprep."; continue }
+                try {
+                    $prof | Remove-CimInstance -ErrorAction Stop
+                    Add-TicketNote "UAT/customisation profile deleted: $($prof.LocalPath)."
+                } catch { Write-Warning "Could not delete profile $($prof.LocalPath) - $($_.Exception.Message.Trim())" }
+            }
+        } else {
+            Write-Warning ("User profiles left in the template (copied into every clone): {0}" -f (($uat | ForEach-Object { $_.LocalPath }) -join ', '))
+        }
+    } else {
+        Add-TicketNote 'No UAT/customisation user profiles to remove.'
     }
     # If a [B] stage 2 never ran, its task and auto-logon could still be here.
     Unregister-ScheduledTask -TaskName $ResumeTaskName -Confirm:$false -ErrorAction SilentlyContinue
@@ -1495,9 +1653,27 @@ if ($DeploySysprepOnly) {
 #    admin, including the built-in Administrator: the current session carries
 #    on, and stage 2 logs in automatically as the new account.
 # =====================================================================
-Write-Host "== Configuring the Arc local admin account ($StandingAdminName) ==" -ForegroundColor Cyan
-$AdminUser = $StandingAdminName
+Write-Host '== Configuring the standing local admin account ==' -ForegroundColor Cyan
 $builtin   = Get-LocalUser | Where-Object { $_.SID.Value -like 'S-1-5-*-500' }
+# The standing admin's name: -AdminName, else asked (Enter = the default). [S]
+# offers the account its [B] run used. A per-customer name (e.g. XXXAdmin) is fine.
+$defaultAdmin = $StandingAdminName
+if ($DeploySysprepOnly -and (Test-Path $BaseDoneFile)) {
+    $saved = Get-Content -LiteralPath $BaseDoneFile -ErrorAction SilentlyContinue | Where-Object { $_ -like 'AdminUser=*' } | Select-Object -First 1
+    if ($saved -and $saved.Length -gt 10) { $defaultAdmin = $saved.Substring(10) }
+}
+$reserved  = @($builtin.Name, 'Administrator', 'Guest', 'DefaultAccount', 'WDAGUtilityAccount', 'defaultuser0')
+$candidate = $AdminName
+while ($true) {
+    if (-not $candidate) {
+        $candidate = (Read-Host "  Name for the standing local admin account (Enter = $defaultAdmin)").Trim()
+        if (-not $candidate) { $candidate = $defaultAdmin }
+    }
+    if ($candidate -match '^[A-Za-z0-9][A-Za-z0-9._-]{0,19}$' -and $reserved -notcontains $candidate) { break }
+    Microsoft.PowerShell.Utility\Write-Warning "'$candidate' can't be used: 1-20 letters, digits, dots, hyphens or underscores, starting with a letter or digit, and not a built-in account name."
+    $candidate = $null
+}
+$AdminUser = $candidate
 $existing  = Get-LocalUser -Name $AdminUser -ErrorAction SilentlyContinue
 $StandingAdminReady = $false
 
@@ -1511,7 +1687,7 @@ if ($existing -and $existing.SID.Value -like 'S-1-5-*-500') {
         Write-Host '  It is also used once for the automatic logon into stage 2.' -ForegroundColor Cyan
     }
     if ($DeploySysprepOnly) { Write-Host '  (keeping the password set by the [B] run? just enter it again)' -ForegroundColor Cyan }
-    Write-Host "  Note it down: LAPS rotates it after deployment, but you'll need it for console access before then." -ForegroundColor Cyan
+    Write-Host '  Use a password unique to this customer and store it in IT Glue now: LAPS rotates it after deployment, but you need it for console access until then.' -ForegroundColor Cyan
 
     # Re-prompt until Windows accepts the password (length/complexity policy).
     while ($true) {
@@ -1535,7 +1711,7 @@ if ($existing -and $existing.SID.Value -like 'S-1-5-*-500') {
         Add-LocalGroupMember -SID 'S-1-5-32-544' -Member $AdminUser
     }
     Write-Host "  '$AdminUser' $(if ($existing) { 'updated' } else { 'created' }) and in the local Administrators group." -ForegroundColor Green
-    Add-TicketNote "Local admin '$AdminUser' - $(if ($existing) { 'already existed, password reset' } else { 'created' }) (password never expires, LAPS to manage), member of Administrators."
+    Add-TicketNote "Local admin '$AdminUser' - $(if ($existing) { 'already existed, password reset' } else { 'created' }) (password never expires, LAPS to manage), member of Administrators. Store the password in IT Glue."
 
     if ($builtin.Enabled) {
         Disable-LocalUser -SID $builtin.SID
@@ -1554,7 +1730,7 @@ if ($existing -and $existing.SID.Value -like 'S-1-5-*-500') {
 #    In place: applied to this machine at the end of stage 2. Base: not asked.
 # =====================================================================
 $JoinDomain = $false; $DomainName = $null; $DomainOU = $null; $DomainJoinUser = $null; $DomainJoinPasswordPlain = $null
-$NamePrefix = $null; $InPlaceName = $null; $NetSettings = $null
+$NamePrefix = $null; $InPlaceName = $null; $NetSettings = $null; $AskCloneName = $false
 if ($DeployBase) {
     Write-Host '== Domain join / computer naming - not asked in a base install ([S] asks for the clones) ==' -ForegroundColor Cyan
     Add-TicketNote 'Domain join / naming: not set by the base install - left in a workgroup (set later by [S] for the clones).'
@@ -1604,8 +1780,14 @@ if ($DeployBase) {
         # Static IP: default Yes on servers, No on Windows 11 (usually DHCP).
         $NetSettings = Read-NetworkSettings -DefaultYes $IsServerOS
     } else {
-        $NamePrefix = (Read-Host "  Computer name prefix, e.g. $NamePrefixExample (blank = fully random Windows-generated name)").Trim()
-        if ($NamePrefix) {
+        $NamePrefix = (Read-Host "  Computer name prefix, e.g. $NamePrefixExample (blank = Windows' random name; ? = type each clone's name at its first boot)").Trim()
+        if ($NamePrefix -eq '?') {
+            # Specific names (e.g. XXX-RDS01, XXX-RDS02): each clone's first boot
+            # opens a window asking for its name before the rename/join.
+            $NamePrefix = $null; $AskCloneName = $true
+            Write-Host "  each clone asks for its computer name at its first boot (someone types it at the console), then renames$(if ($JoinDomain) { ' and joins' })." -ForegroundColor Green
+            Add-TicketNote "Clone naming: name typed at each clone's first boot (console), not automatic."
+        } elseif ($NamePrefix) {
             $maxPrefixLen = 15 - 1 - 6   # 15-char NetBIOS limit, minus "-" and a 6-char random suffix
             if ($NamePrefix.Length -gt $maxPrefixLen) {
                 Write-Warning "Prefix '$NamePrefix' too long for a 15-char name with a random suffix - truncated to '$($NamePrefix.Substring(0, $maxPrefixLen))'."
@@ -1616,6 +1798,24 @@ if ($DeployBase) {
             Add-TicketNote "Clone naming: no prefix - clones keep Windows' random name."
         }
     }
+}
+
+# =====================================================================
+# Optional apps (7-Zip, SumatraPDF via winget). Asked with the other questions
+# so stage 1 then runs unattended. Default yes on W11/RDSH, no on Server.
+# [S] installs nothing.
+# =====================================================================
+$InstallCommonApps = $false
+if (-not $DeploySysprepOnly) {
+    Write-Host '== Optional apps ==' -ForegroundColor Cyan
+    $appsDefault = $Target -ne 'Server'
+    if ($CommonApps -eq 'Ask') {
+        $a = Read-Host "  Install 7-Zip and SumatraPDF (via winget)? $(if ($appsDefault) { '(Y/n)' } else { '(y/N)' })"
+        $InstallCommonApps = if ($appsDefault) { $a -notmatch '^[Nn]' } else { $a -match '^[Yy]' }
+    } else {
+        $InstallCommonApps = ($CommonApps -eq 'Yes')
+    }
+    Write-Host ("  7-Zip and SumatraPDF: {0}." -f $(if ($InstallCommonApps) { 'will be installed' } else { 'not installed' })) -ForegroundColor Green
 }
 
 # =====================================================================
@@ -1696,7 +1896,7 @@ if ($RemovesDefender) {
     if ((Get-WindowsFeature Windows-Defender).Installed) {
         $defFeat = Uninstall-WindowsFeature Windows-Defender
         Write-Host "  Windows Defender removed. Restart needed: $($defFeat.RestartNeeded)"
-        Add-TicketNote 'Windows Defender - feature uninstalled (Sentinel to be the AV/EDR; NO AV until it is enrolled).'
+        Add-TicketNote 'Windows Defender - feature uninstalled (SentinelOne, deployed from Datto RMM, is the AV/EDR; NO AV until then).'
     } else {
         Write-Host '  Windows Defender feature already absent.'
         Add-TicketNote 'Windows Defender - already removed.'
@@ -1710,10 +1910,10 @@ if ($RemovesDefender) {
 if ($InstallsOffice) {
     Write-Host '== Installing Microsoft 365 Apps ==' -ForegroundColor Cyan
     $cfg      = 'HKLM:\SOFTWARE\Microsoft\Office\ClickToRun\Configuration'
-    $existing = Get-ItemProperty -Path $cfg -ErrorAction SilentlyContinue
-    if ($existing -and $existing.ProductReleaseIds -match 'O365ProPlusRetail') {
-        Write-Host "  already installed (version $($existing.VersionToReport)) - skipping." -ForegroundColor Green
-        Add-TicketNote "Microsoft 365 Apps - already installed (version $($existing.VersionToReport))."
+    $c2rNow = Get-ItemProperty -Path $cfg -ErrorAction SilentlyContinue
+    if ($c2rNow -and $c2rNow.ProductReleaseIds -match 'O365ProPlusRetail') {
+        Write-Host "  already installed (version $($c2rNow.VersionToReport)) - skipping." -ForegroundColor Green
+        Add-TicketNote "Microsoft 365 Apps - already installed (version $($c2rNow.VersionToReport))."
     } else {
         $sclXml      = if ($UsesVdiApps) { '<Property Name="SharedComputerLicensing" Value="1" />' } else { '' }
         $oneDriveXml = if ($IsRDSH) { '<ExcludeApp ID="OneDrive" />' } else { '' }
@@ -1776,6 +1976,21 @@ if ($InstallsOffice) {
 # WebRTC redirector: stage 2 (its service can't start before the stage-1 reboot).
 
 # ---------------------------------------------------------------
+# 6b. Optional common apps via winget (asked at the start, or -CommonApps).
+# ---------------------------------------------------------------
+if ($InstallCommonApps) {
+    Write-Host '== Installing common apps (7-Zip, SumatraPDF) ==' -ForegroundColor Cyan
+    if (Get-Command winget -ErrorAction SilentlyContinue) {
+        Install-WingetApp -Id '7zip.7zip' -Name '7-Zip'
+        Install-WingetApp -Id 'SumatraPDF.SumatraPDF' -Name 'SumatraPDF'
+    } else {
+        Write-Warning 'winget not found on this machine - 7-Zip/SumatraPDF skipped. Install them manually or add winget (App Installer) first.'
+    }
+} else {
+    Add-TicketNote '7-Zip and SumatraPDF - not installed (not selected).'
+}
+
+# ---------------------------------------------------------------
 # 7. FSLogix agent (W11 VDI + RDSH) - installed only; profile containers stay
 #    dormant until enabled by GPO (VHDLocations etc.).
 # ---------------------------------------------------------------
@@ -1790,7 +2005,14 @@ if ($UsesVdiApps) {
         Expand-Archive $fsl -DestinationPath "$Work\fslogix" -Force
         $fslSetup = Get-ChildItem "$Work\fslogix" -Recurse -Filter 'FSLogixAppsSetup.exe' |
             Where-Object FullName -like '*x64*' | Select-Object -First 1
-        $code = Start-ProcessWithHeartbeat -FilePath $fslSetup.FullName -ArgumentList '/install /quiet /norestart' -Label 'FSLogix agent install'
+        # Another install still finishing (Teams provisioning, a Store or Office
+        # update) holds Windows Installer, and FSLogix then fails with 1618 /
+        # 0x80070652. Wait and retry rather than skip it.
+        for ($try = 1; $try -le 5; $try++) {
+            $code = Start-ProcessWithHeartbeat -FilePath $fslSetup.FullName -ArgumentList '/install /quiet /norestart' -Label 'FSLogix agent install'
+            if ($code -ne 1618 -and $code -ne -2147023278) { break }
+            if ($try -lt 5) { Write-Host "  another installation is in progress - retrying FSLogix in 60 seconds ($try of 4)..." -ForegroundColor Yellow; Start-Sleep -Seconds 60 }
+        }
         Write-InstallResult -ExitCode $code -Label 'FSLogix agent install (profile settings not configured by this script)'
     }
 }
@@ -1997,7 +2219,8 @@ Set-RegistryValue -Path $rdp -Name 'UserAuthentication' -Value 1
 Set-RegistryValue -Path $rdp -Name 'SecurityLayer' -Value 2
 Set-RegistryValue -Path $rdp -Name 'MinEncryptionLevel' -Value 3
 net accounts /lockoutthreshold:10 /lockoutduration:15 /lockoutwindow:15 | Out-Null
-try { net user Guest /active:no 2>$null | Out-Null } catch { Write-Host '  no account named Guest - skipping.' }
+# Guest by its well-known RID (-501), so a renamed or non-English Guest is found.
+Get-LocalUser | Where-Object { $_.SID.Value -like 'S-1-5-*-501' -and $_.Enabled } | ForEach-Object { Disable-LocalUser -SID $_.SID }
 
 Add-TicketNote 'CE+/ISO 27001 baseline hardening applied:'
 Add-TicketNote -NoTime "       - SMBv1 removed$(if (-not $IsServerOS) { ' (and PowerShell 2.0 where present)' }); SMB signing required (server and client); firewall on for Domain/Private/Public"
@@ -2144,7 +2367,7 @@ if ($StandingAdminReady) {
         </LocalAccounts>
       </UserAccounts>
 "@
-    if ($JoinDomain -or $NamePrefix) {
+    if ($JoinDomain -or $NamePrefix -or $AskCloneName) {
         $autoLogonXml = @"
 
       <AutoLogon>
@@ -2161,7 +2384,7 @@ if ($StandingAdminReady) {
     $AdminPasswordPlain = $null
 } else {
     Write-Host '  no standing admin was set up - skipping account declaration (the account screen may appear on first boot).' -ForegroundColor Yellow
-    if ($JoinDomain -or $NamePrefix) {
+    if ($JoinDomain -or $NamePrefix -or $AskCloneName) {
         Write-Warning '  no standing admin means no AutoLogon - the rename/domain join will NOT run until someone logs in on the clone.'
     }
 }
@@ -2182,7 +2405,7 @@ $commands.Add(@"
         </SynchronousCommand>
 "@)
 
-if ($JoinDomain -or $NamePrefix) {
+if ($JoinDomain -or $NamePrefix -or $AskCloneName) {
     # The rename/join logic goes in a real .ps1 (C:\Windows\Setup\Scripts survives
     # generalize) rather than a long CommandLine. It waits for a DC to be locatable
     # (first-boot DNS race = 0x2), retries the join, scrubs the auto-logon password
@@ -2193,6 +2416,20 @@ if ($JoinDomain -or $NamePrefix) {
     $scriptLines.Add('    $suffix  = -join ((48..57) + (65..90) | Get-Random -Count 6 | ForEach-Object { [char]$_ })')
     $scriptLines.Add("    `$prefix  = $(ConvertTo-PSStringLiteral $NamePrefix)")
     $scriptLines.Add('    $newName = if ($prefix) { "$prefix-$suffix" } else { $null }')
+    if ($AskCloneName) {
+        # Specific naming: ask at the console (this window is visible in that
+        # case). The one-shot auto-logon has already happened: clear its plaintext
+        # password now, not after the prompt, which may wait a long time.
+        $scriptLines.Add('    Remove-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon" -Name DefaultPassword -ErrorAction SilentlyContinue')
+        $scriptLines.Add("    Write-Host 'Name this machine. It is renamed$(if ($JoinDomain) { ' and joined to the domain' }) next, then reboots.'")
+        $scriptLines.Add('    while ($true) {')
+        $scriptLines.Add('        $n = (Read-Host "Computer name (blank = keep $env:COMPUTERNAME)").Trim()')
+        $scriptLines.Add('        if (-not $n) { break }')
+        $scriptLines.Add('        if ($n -match ''^(?![0-9]+$)(?!-)[A-Za-z0-9-]{1,15}(?<!-)$'') { $newName = $n; break }')
+        $scriptLines.Add('        Write-Host "''$n'' is not a valid computer name: 1-15 letters, digits or hyphens, not all digits, not starting or ending with a hyphen." -ForegroundColor Yellow')
+        $scriptLines.Add('    }')
+        $scriptLines.Add('    "$(Get-Date -Format o) name typed at the console: $(if ($newName) { $newName } else { ''(kept '' + $env:COMPUTERNAME + '')'' })" | Out-File C:\Windows\Temp\ArcDomainJoin.log -Append')
+    }
     if ($JoinDomain) {
         $scriptLines.Add("    `$sec    = ConvertTo-SecureString $(ConvertTo-PSStringLiteral $DomainJoinPasswordPlain) -AsPlainText -Force")
         $scriptLines.Add("    `$cred   = New-Object System.Management.Automation.PSCredential($(ConvertTo-PSStringLiteral $DomainJoinUser), `$sec)")
@@ -2231,7 +2468,7 @@ if ($JoinDomain -or $NamePrefix) {
     $commands.Add(@"
         <SynchronousCommand wcm:action="add">
           <Order>3</Order>
-          <CommandLine>powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File $joinScriptPath</CommandLine>
+          <CommandLine>powershell.exe -NoProfile -ExecutionPolicy Bypass$(if (-not $AskCloneName) { ' -WindowStyle Hidden' }) -File $joinScriptPath</CommandLine>
           <Description>Rename computer$(if ($JoinDomain) { ' and join domain' }) with a value computed fresh on this clone; logs to C:\Windows\Temp\ArcDomainJoin.log</Description>
         </SynchronousCommand>
 "@)
@@ -2286,7 +2523,7 @@ $oobeXml
 </unattend>
 "@ | Set-Content 'C:\Windows\Panther\unattend.xml' -Encoding UTF8
 Write-Host '  written to C:\Windows\Panther\unattend.xml'
-Add-TicketNote ("Sysprep answer file written (C:\Windows\Panther\unattend.xml) - OOBE skipped on clones{0}; deleted on each clone's first logon." -f $(if ($JoinDomain -or $NamePrefix) { ', first-boot rename/domain join via C:\Windows\Setup\Scripts\ArcDomainJoin.ps1' } else { '' }))
+Add-TicketNote ("Sysprep answer file written (C:\Windows\Panther\unattend.xml) - OOBE skipped on clones{0}; deleted on each clone's first logon." -f $(if ($JoinDomain -or $NamePrefix -or $AskCloneName) { ', first-boot rename/domain join via C:\Windows\Setup\Scripts\ArcDomainJoin.ps1' } else { '' }))
 } else {
     Add-TicketNote $(if ($DeployBase) { 'Sysprep answer file - not written (done by [S] when ready to template).' } else { 'Sysprep answer file - not needed (in-place build).' })
 }   # end answer file
