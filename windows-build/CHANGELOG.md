@@ -4,7 +4,9 @@ All notable changes to `Prep-W11.ps1`, `Prep-WS2025-RDSH.ps1`, `Prep-WS2025-Serv
 
 ## [Unreleased]
 
-_Work in progress on the `develop` branch. `$ScriptVersion` is `1.9.0-dev` here; the download one-liners point at `/develop/`. On the next release cut these revert to `/main/` and `$ScriptVersion` drops the `-dev` suffix._
+_Work in progress on the `develop` branch. `$ScriptVersion` is `1.10.0-dev` here; the download one-liners point at `/develop/`. On the next release cut these revert to `/main/` and `$ScriptVersion` drops the `-dev` suffix._
+
+## [v1.9] - 2026-12-12
 
 ### Added
 - **Base install [B] and sysprep prep [S] modes (all three build scripts).** For a template that has to be customised, tested and signed off (customer apps, UAT) before it is sysprepped. Contributed by an Arc engineer on the RDSH script, then reviewed and ported to Server and W11. [B] (`-BaseInstall`) is the gold-image build without its sysprep-only parts: no domain or naming questions, appx sweep, BitLocker decrypt, answer file or sysprep. It reboots into stage 2 as usual, then stops and leaves a `BaseInstall.complete` marker. On W11 it still blocks automatic device encryption, so C: isn't encrypted during the gap. [S] (`-SysprepOnly`) runs later, in one stage with no reboot, on the customised VM. It re-enters the admin password, asks the domain and naming questions, sweeps appx, decrypts BitLocker, writes the answer file and gives the usual sysprep prompt. Before it changes anything, [S] checks for:

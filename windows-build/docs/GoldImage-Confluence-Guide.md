@@ -44,11 +44,11 @@
 
 → **Start from a fresh install.** Install Windows on the VM; for Server, choose Desktop Experience. Don't join the domain: the clones do that.
 
-→ **Sign in as the admin account the image should keep,** for example XXXAdmin. Not the built-in Administrator, and not a domain account. The script adopts the signed-in account as the standing admin and disables the built-in Administrator. Run as anyone else, it skips the account step. From 1.9.0-dev you can also stay signed in as the built-in Administrator, which is all a fresh Server install has: the script asks for the admin account's name and creates it (or uses it, if it already exists), and stage 2 signs in as that account. Either way, use a password unique to this customer and store it in IT Glue.
+→ **Sign in as the admin account the image should keep,** for example XXXAdmin. Not the built-in Administrator, and not a domain account. The script adopts the signed-in account as the standing admin and disables the built-in Administrator. Run as anyone else, it skips the account step. From v1.9 you can also stay signed in as the built-in Administrator, which is all a fresh Server install has: the script asks for the admin account's name and creates it (or uses it, if it already exists), and stage 2 signs in as that account. Either way, use a password unique to this customer and store it in IT Glue.
 
 → **Have the domain details ready** if clones should join a domain: the domain name, the OU distinguished name, and a join account and its password.
 
-→ **Decide how clones are named.** Either a prefix of up to 8 characters, for example XXX-VDI, so each clone becomes the prefix plus 6 random characters, such as XXX-VDI-A1B2C3. Or, from 1.9.0-dev, specific names such as XXX-RDS01 to XXX-RDS08: answer ? to the prefix question, and each clone asks for its name when it first boots.
+→ **Decide how clones are named.** Either a prefix of up to 8 characters, for example XXX-VDI, so each clone becomes the prefix plus 6 random characters, such as XXX-VDI-A1B2C3. Or, from v1.9, specific names such as XXX-RDS01 to XXX-RDS08: answer ? to the prefix question, and each clone asks for its name when it first boots.
 
 → **Plan Sentinel enrolment for RDSH and Server.** Defender is removed, so a clone has no antivirus until Sentinel is enrolled. Deploy it from Datto RMM. If the customer's Datto site isn't set up to deploy SentinelOne, ask the security team to set it up before you start.
 
@@ -68,15 +68,15 @@ The first line of the output and of the log shows the script name and version, f
 
 ### The questions
 
-The first question is the build mode: G gold image, I in place, and on W11 D desktop. From 1.9.0-dev (in testing on develop) there are also B base install and S sysprep prep, for a template that's customised before sysprep. Press Enter or G for a template; the rest of this section and "Stage 1" and "Stage 2" describe that. For I, see "Deploying one machine in place". For D, see "W11 on a physical PC or laptop: desktop mode". For B and S, see "Customising a template before sysprep".
+The first question is the build mode: G gold image, I in place, and on W11 D desktop. From v1.9 there are also B base install and S sysprep prep, for a template that's customised before sysprep. Press Enter or G for a template; the rest of this section and "Stage 1" and "Stage 2" describe that. For I, see "Deploying one machine in place". For D, see "W11 on a physical PC or laptop: desktop mode". For B and S, see "Customising a template before sysprep".
 
 | Question | What to enter |
 |---|---|
-| Name for the standing local admin account (from 1.9.0-dev, only when signed in as the built-in Administrator) | The admin account to keep, for example XXXAdmin. The script creates it, or uses it if it already exists |
+| Name for the standing local admin account (from v1.9, only when signed in as the built-in Administrator) | The admin account to keep, for example XXXAdmin. The script creates it, or uses it if it already exists |
 | Password for the account, then Confirm password | The standing admin password. It becomes the account's real password straight away, and the clones use it too. Use a password unique to this customer and store it in IT Glue: LAPS rotates it after deployment, but you need it for console access until then |
 | Join a domain on first boot? | y or n. For y: the domain name (for example corp.contoso.com), the OU distinguished name (blank for the default Computers container), the join account, and its password twice |
-| Computer name prefix | Up to 8 characters; a longer prefix is shortened. Leave it blank to keep Windows' own random name. From 1.9.0-dev, enter ? for specific names: each clone then opens a window at its first boot asking for its name (1 to 15 letters, digits or hyphens), so someone has to type it at the console |
-| Install 7-Zip and SumatraPDF? (from 1.9.0-dev) | Enter for the default: yes on W11 and RDSH, no on Server. Or add `-CommonApps Yes` or `-CommonApps No` to the one-liner |
+| Computer name prefix | Up to 8 characters; a longer prefix is shortened. Leave it blank to keep Windows' own random name. From v1.9, enter ? for specific names: each clone then opens a window at its first boot asking for its name (1 to 15 letters, digits or hyphens), so someone has to type it at the console |
+| Install 7-Zip and SumatraPDF? (from v1.9) | Enter for the default: yes on W11 and RDSH, no on Server. Or add `-CommonApps Yes` or `-CommonApps No` to the one-liner |
 
 The script checks the OU before going on. It signs in to the domain with the join account: if the OU doesn't exist it asks again, which catches typos such as U= for OU=. If the domain can't be reached from the build network, it warns and carries on without checking, so double-check the OU, because every clone uses it.
 
@@ -98,9 +98,9 @@ After the reboot the VM signs in by itself and stage 2 opens in a PowerShell win
 
 → on W11 and RDSH, reminds you to check that Office and Teams open. The prompt waits, so do this in another window first;
 
-→ on RDSH and Server, reminds you that Sentinel is enrolled on each clone after deployment, not in the image: an agent in the image gives every clone the same identity. From 1.9.0-dev it warns if SentinelOne, Sophos or the Datto RMM agent is installed;
+→ on RDSH and Server, reminds you that Sentinel is enrolled on each clone after deployment, not in the image: an agent in the image gives every clone the same identity. From v1.9 it warns if SentinelOne, Sophos or the Datto RMM agent is installed;
 
-→ from 1.9.0-dev, shows the ticket notes for the Autotask ticket. Copy them now: the notes file is deleted when sysprep starts, so it isn't copied into every clone;
+→ from v1.9, shows the ticket notes for the Autotask ticket. Copy them now: the notes file is deleted when sysprep starts, so it isn't copied into every clone;
 
 → asks "Run sysprep /generalize /shutdown now? (y/N)".
 
@@ -199,9 +199,9 @@ The script doesn't turn on BitLocker, so it never handles a recovery key. Intune
 
 ## Customising a template before sysprep
 
-From 1.9.0-dev (in testing on develop). Use this when a template has to be customised, tested and signed off before it's sysprepped, for example the customer's apps and a short UAT. The gold-image build is split in two, with your customisation in the middle. All three build scripts have both modes, and the clones behave exactly like gold-image clones.
+From v1.9. Use this when a template has to be customised, tested and signed off before it's sysprepped, for example the customer's apps and a short UAT. The gold-image build is split in two, with your customisation in the middle. All three build scripts have both modes, and the clones behave exactly like gold-image clones.
 
-Until the next release, B and S are only in the develop version of the scripts: in the one-liner, change `/main/` to `/develop/`. The banner then shows `v1.9.0-dev`. Tested on Hyper-V lab VMs for all three scripts (base install, sysprep prep with a pending reboot, a test Datto RMM agent and a UAT profile in place, and on RDSH a real sysprep and clone boot); not yet on a real customer build.
+Tested on Hyper-V lab VMs for all three scripts (base install, sysprep prep with a pending reboot, a test Datto RMM agent and a UAT profile in place, and on RDSH a real sysprep and clone boot); not yet on a real customer build.
 
 ### The steps
 
@@ -407,7 +407,7 @@ After the first boot, sign in as the standing admin and check:
 | Log | Where |
 |---|---|
 | Template build, one per stage | `C:\ArcLogs\GoldImagePrep\<script>_<date-time>.log` on the template |
-| Ticket notes (from 1.9.0-dev) | `C:\ArcLogs\GoldImagePrep\TicketNotes.txt`, one block per run. Deleted when sysprep starts; kept on an in-place machine |
+| Ticket notes (from v1.9) | `C:\ArcLogs\GoldImagePrep\TicketNotes.txt`, one block per run. Deleted when sysprep starts; kept on an in-place machine |
 | Clone rename and domain join | `C:\Windows\Temp\ArcDomainJoin.log` on the clone |
 | Microsoft 365 Apps install | `C:\Windows\Temp\<computer>-<date>-<time>.log` on the template |
 | Sysprep | `C:\Windows\System32\Sysprep\Panther\setuperr.log` on the template |

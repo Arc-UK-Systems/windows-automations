@@ -36,7 +36,7 @@ The download one-liners below are **live**: whatever sits on the branch they poi
 
 All three build scripts use the same **two-stage, download-then-run** flow. This section is the gold-image path; for a single machine, see [In-place deploy](#in-place-deploy-no-sysprep).
 
-**Before you start:** begin from a fresh Windows install on the template VM (Server templates: Desktop Experience, not Server Core) and sign in as the local admin account the image should keep (e.g. XXXAdmin), **not** the built-in Administrator and not a domain account. The script adopts that account as the standing admin and disables the built-in Administrator; run as anyone else, it skips the account step. From 1.9.0-dev you can also run it as the built-in Administrator (all a fresh Server install has): it then asks for the admin account's name and creates it, and stage 2 signs in as that account. Use a password unique to the customer, stored in IT Glue. Snapshot/checkpoint the VM first so a failed step is cheap to retry.
+**Before you start:** begin from a fresh Windows install on the template VM (Server templates: Desktop Experience, not Server Core) and sign in as the local admin account the image should keep (e.g. XXXAdmin), **not** the built-in Administrator and not a domain account. The script adopts that account as the standing admin and disables the built-in Administrator; run as anyone else, it skips the account step. From v1.9 you can also run it as the built-in Administrator (all a fresh Server install has): it then asks for the admin account's name and creates it, and stage 2 signs in as that account. Use a password unique to the customer, stored in IT Glue. Snapshot/checkpoint the VM first so a failed step is cheap to retry.
 
 1. **Download then run** the prep script on the template VM (elevated) — do *not* pipe it with `irm | iex`, because the auto-reboot needs a script file on disk to resume from. Paste as a **single line** (multi-line paste breaks in the console); it saves the script next to the logs and runs it. Swap the filename for the template you're building:
 
@@ -78,7 +78,7 @@ The name and join details are saved for stage 2 in `C:\ArcLogs\GoldImagePrep\InP
 
 ## Customise, then sysprep ([B] then [S])
 
-From 1.9.0-dev (in testing). For a template that has to be customised, tested and signed off before it's sysprepped, split the gold-image build in two. All three build scripts have both modes.
+From v1.9. For a template that has to be customised, tested and signed off before it's sysprepped, split the gold-image build in two. All three build scripts have both modes.
 
 1. **[B] base install** (`-BaseInstall`, or answer B): on a fresh install, the full build and baseline, without the sysprep-only parts: no domain or naming questions, appx sweep, BitLocker decrypt, answer file or sysprep. It reboots into stage 2 as usual, then stops and leaves a marker that [S] looks for. On W11 it blocks automatic device encryption, so C: isn't encrypted while you work on it.
 2. **Customise and UAT.** Install the customer's apps and test. If UAT needs domain users, join the VM for UAT, then leave the domain and reboot before step 3, and delete its computer account in AD afterwards. Don't install agents with their own identity (Sentinel, Sophos, Datto RMM, backup): they go on each clone.
