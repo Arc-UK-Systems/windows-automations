@@ -6,6 +6,9 @@ All notable changes to `Prep-W11.ps1`, `Prep-WS2025-RDSH.ps1`, `Prep-WS2025-Serv
 
 _Work in progress on the `develop` branch. `$ScriptVersion` is `1.10.0-dev` here; the download one-liners point at `/develop/`. On the next release cut these revert to `/main/` and `$ScriptVersion` drops the `-dev` suffix._
 
+### Changed
+- **Engineer guide: quick start.** A short step-by-step section at the top for each job (gold image, in place, customise then sysprep, Lite check), linking to the detail. The status panel now describes v1.9. The README points to it.
+
 ## [v1.9] - 2026-12-12
 
 ### Added

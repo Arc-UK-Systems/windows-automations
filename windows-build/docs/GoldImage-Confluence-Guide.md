@@ -16,9 +16,49 @@
 >
 > → **For a machine already in service (from v1.8):** a separate Lite script checks it against the same security baseline and applies what's missing only when you say so, without rebuilding it or rebooting. See "Existing machines: the Lite check".
 
-> **Status:** version 1.8 on the main branch, released 10 December 2026. In place, desktop mode and the Lite check were tested on Hyper-V lab VMs: all three build scripts in place (rename, failed-join fallback and no-rename paths), desktop mode on a W11 VM, and the Lite check and apply on W11, RDSH and Server. The gold-image flow was last tested end to end, including sysprep and a cloned first boot, at v1.7. Not yet tested: an in-place join to a real domain, desktop mode on a physical PC or laptop, the Lite check on older or domain-joined servers and Intune-managed PCs, and VMware. Check those on first use and report anything unexpected to the script owner.
+> **Status:** version 1.9 on the main branch, released 12 December 2026. Tested on Hyper-V lab VMs for all three build scripts: gold image, in place, base install and sysprep prep, and the script creating the admin account; on RDSH a real sysprep and cloned first boot after sysprep prep. Desktop mode and the Lite check were tested at v1.8. Not yet tested: a real customer build with base install and sysprep prep, typing a name at a clone's first boot, an in-place join to a real domain, desktop mode on a physical PC or laptop, the Lite check on older or domain-joined servers and Intune-managed PCs, and VMware. Check those on first use and report anything unexpected to the script owner.
 
 > **New names in v1.8:** the scripts moved from the `gold-image/` folder to `windows-build/`, and `Prep-W11-VDI-GoldenImage.ps1` became `Prep-W11.ps1`, `Prep-WS2025-RDSH-Template.ps1` became `Prep-WS2025-RDSH.ps1`, and `Prep-WS2025-Server-Template.ps1` became `Prep-WS2025-Server.ps1`. A one-liner saved before v1.8 no longer works: use the ones on this page.
+
+## Quick start
+
+Pick the job, follow the steps, and read the linked section only if something's unclear. Every password you set goes in IT Glue.
+
+### Make a gold image to clone
+
+1. Install Windows on the VM. For Server, choose Desktop Experience. Don't join a domain. Take a checkpoint or snapshot.
+2. Sign in as the admin account to keep, for example XXXAdmin. On a fresh Server install you can stay signed in as the built-in Administrator: the script creates the admin account for you.
+3. Open PowerShell as Administrator and paste the one-liner for your template from "Running it".
+4. Press Enter for G, gold image.
+5. Answer the questions: the admin password, whether clones join a domain (with the domain details), a name prefix such as XXX-VDI (or ? to type each clone's name yourself), and 7-Zip and SumatraPDF.
+6. Wait. Stage 1 reboots by itself and stage 2 starts on its own.
+7. In stage 2: check that Office and Teams open (W11 and RDSH), copy the ticket notes into the Autotask ticket, then answer y to sysprep. The VM shuts down.
+8. Clone it. On each RDSH or Server clone, deploy SentinelOne from Datto RMM.
+
+### Build one machine in place
+
+1. Start the same way: fresh install, sign in as the admin account (or the built-in Administrator on Server), take a checkpoint, paste the one-liner.
+2. Answer I, in place. For a W11 physical PC or laptop, answer D, desktop.
+3. Answer the questions: the admin password, whether to join a domain (with the details), and the machine's full name, for example XXX-RDS01.
+4. Wait for stage 2. Deploy SentinelOne from Datto RMM (RDSH and Server) and check that Office and Teams open (W11 and RDSH).
+5. Copy the ticket notes, then answer Y to reboot. The machine comes back renamed and joined. If stage 2 said the join failed, join it by hand.
+
+More in "Deploying one machine in place".
+
+### Customise a template, then sysprep
+
+1. Start as for a gold image, but answer B, base install.
+2. Wait. It reboots, then stage 2 stops with "Base install complete".
+3. Install the customer's apps, run UAT and get sign-off. Don't install SentinelOne, Sophos, the Datto RMM agent or a backup agent. If you joined a domain for UAT, leave it and reboot.
+4. Run the saved script with `-SysprepOnly` (the command is in "Customising a template before sysprep").
+5. Answer the password, domain and naming questions. If a check warns, answer n, fix it and run again. Delete the UAT profiles when it offers.
+6. Copy the ticket notes, answer y to sysprep, then clone as for a gold image.
+
+### Check a machine already in service
+
+1. Paste the Lite one-liner from "Existing machines: the Lite check". It only checks and changes nothing.
+2. Agree any changes with the customer, especially the items marked Ask.
+3. Run the saved script with `-Phase Apply` and answer each question. It never reboots: if it lists At reboot items, plan a reboot.
 
 ## Which script
 

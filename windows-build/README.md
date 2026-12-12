@@ -6,6 +6,8 @@ Arc's standard Windows build, as PowerShell scripts. Every build ends with the s
 - **In place:** build one fresh machine and put it straight into service, with no sysprep. It gets its final name and domain join at the end of the build. On W11 there's also a **desktop** mode for physical PCs and laptops, without the VDI-only steps. See [In-place deploy](#in-place-deploy-no-sysprep).
 - **Already in service:** check a live machine against the security baseline and apply what's missing on request, without rebuilding or rebooting it. See [Existing machines](#existing-machines-lite).
 
+New to the scripts? The engineer guide, [`docs/GoldImage-Confluence-Guide.md`](docs/GoldImage-Confluence-Guide.md), starts with a short step-by-step quick start for each of these jobs.
+
 | Script | For |
 | --- | --- |
 | `Prep-W11.ps1` | Windows 11: VDI desktops (gold image or in place), or a physical PC or laptop (desktop mode) |
