@@ -90,7 +90,7 @@ param(
 
 # Version of this script, surfaced in the banner/transcript. Shared with the
 # three Prep-* build scripts; '-dev' suffix while work accumulates under [Unreleased].
-$ScriptVersion = '1.8'
+$ScriptVersion = '1.9'
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference    = 'SilentlyContinue'

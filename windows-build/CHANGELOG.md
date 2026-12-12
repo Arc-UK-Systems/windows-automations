@@ -2,6 +2,35 @@
 
 All notable changes to `Prep-W11.ps1`, `Prep-WS2025-RDSH.ps1`, `Prep-WS2025-Server.ps1` and `Prep-Lite.ps1`. Before v1.8 the build scripts were `Prep-W11-VDI-GoldenImage.ps1`, `Prep-WS2025-RDSH-Template.ps1` and `Prep-WS2025-Server-Template.ps1`; older entries below use those names.
 
+## [v1.9] - 2026-12-12
+
+### Added
+- **Base install [B] and sysprep prep [S] modes (all three build scripts).** For a template that has to be customised, tested and signed off (customer apps, UAT) before it is sysprepped. Contributed by an Arc engineer on the RDSH script, then reviewed and ported to Server and W11. [B] (`-BaseInstall`) is the gold-image build without its sysprep-only parts: no domain or naming questions, appx sweep, BitLocker decrypt, answer file or sysprep. It reboots into stage 2 as usual, then stops and leaves a `BaseInstall.complete` marker. On W11 it still blocks automatic device encryption, so C: isn't encrypted during the gap. [S] (`-SysprepOnly`) runs later, in one stage with no reboot, on the customised VM. It re-enters the admin password, asks the domain and naming questions, sweeps appx, decrypts BitLocker, writes the answer file and gives the usual sysprep prompt. Before it changes anything, [S] checks for:
+  - a completed [B] run (the marker);
+  - domain membership (join for UAT if needed, then leave the domain and reboot before [S]);
+  - a pending reboot (CBS, Windows Update, pending file renames, a pending rename);
+  - agents that register their own ID, which sysprep doesn't reset: SentinelOne, Sophos and the Datto RMM agent;
+  - on RDSH, the RD Session Host role.
+  Any of these asks before carrying on, defaulting to no. It then lists user profiles left by UAT and offers to delete them.
+- **Ticket notes (all three build scripts).** Every run appends a short plain-text summary of what it did, skipped or warned about to `C:\ArcLogs\GoldImagePrep\TicketNotes.txt`, one headed block per run and never a password, and prints the notes at the end ready to paste into the Autotask ticket. Build warnings go into the notes automatically (through a `Write-BuildWarning` helper; prompts that just ask again stay out). At the sysprep prompt the notes are shown, with a reminder to copy them; the file is deleted when sysprep starts, so it isn't copied into every clone. If sysprep is declined, the script reminds you to delete it before syspreping by hand.
+
+- **Specific clone names (all three build scripts).** Answer `?` to the computer name prefix question and each clone asks for its name at its first boot, in a visible window at the console (validated: 1-15 letters, digits or hyphens; blank keeps Windows' name), then renames and joins the domain as before. For estates named in sequence, such as XXX-RDS01 to XXX-RDS08. The prefix plus random suffix stays the default, and that first boot is still hands-free.
+- **Creates the standing admin account (all three build scripts).** Signed in as the built-in Administrator, which is all a fresh Server install has, the script used to skip the account step. It now asks for the admin account's name (for example XXXAdmin), creates it (or uses it, if it already exists), sets the password (asking again if it doesn't meet the password policy), disables the built-in Administrator and registers stage 2 for the new account, so the automatic sign-in into stage 2 is as that account. No more creating the account, signing out and back in before running the script. In a gold image, stage 2 then removes the built-in Administrator's profile so it isn't copied into every clone.
+- **Gold image removes defaultuser0.** Stage 2 deletes the temporary defaultuser0 account and profile that Windows setup sometimes leaves behind (mostly W11), so it isn't copied into every clone. Previously only [S] offered to delete it.
+
+### Changed
+- **In place: the join password for stage 2 is encrypted to the machine**, not to the signed-in user, because stage 2 can now run as a different account (the one the script created). `InPlaceDeploy.clixml` is locked to Administrators and SYSTEM, and is still deleted by stage 2.
+- **Sentinel reminders say to deploy it from Datto RMM**, and to ask the security team to set the site up for SentinelOne if it isn't, since not every engineer can enrol in SentinelOne directly.
+- **Standing admin password prompt** asks for a password unique to the customer, stored in IT Glue.
+- **7-Zip and SumatraPDF are optional on all three build scripts.** Asked with the other questions at the start (or `-CommonApps Yes` / `-CommonApps No`): default yes on W11 and RDSH, default no on Server, which didn't install them before.
+- **Sysprep prompt: Sentinel is not enrolled in the image.** It used to suggest enrolling Sentinel before sysprep if the image needed EDR, which would give every clone the same agent ID. It now says to enrol Sentinel on each clone after deployment, and warns if SentinelOne, Sophos or the Datto RMM agent is installed.
+- README retitled "Windows build standard", with an opening that covers all three uses (gold image, in place including W11 desktop mode, and the Lite check for machines in service); the gold-image steps are now under "Gold image: run order". Docs only, also patched onto `main` without a version change.
+- Engineer guide: the Reference table links to the folder, changelog, README and guide source on GitHub.
+
+### Fixed
+- **FSLogix install retries if another installation is in progress (W11, RDSH).** With 7-Zip and SumatraPDF not selected, FSLogix can start while Teams provisioning or a Store/Office update still holds Windows Installer, and it failed with 1618 / 0x80070652. It now waits 60 seconds and retries, up to five tries.
+- Engineer guide: the example start-up banner now shows `v1.8`, not `v1.7`.
+
 ## [v1.8] - 2026-12-10
 
 ### Added
@@ -30,9 +59,9 @@ All notable changes to `Prep-W11.ps1`, `Prep-WS2025-RDSH.ps1`, `Prep-WS2025-Serv
 
 ### Changed
 - **Build scripts renamed** now that they do more than make a template: `Prep-W11-VDI-GoldenImage.ps1` is now `Prep-W11.ps1`, `Prep-WS2025-RDSH-Template.ps1` is `Prep-WS2025-RDSH.ps1`, and `Prep-WS2025-Server-Template.ps1` is `Prep-WS2025-Server.ps1`. The log file names follow. After the v1.8 release, a one-liner saved with an old name gets a 404 from `main`: use the new one-liners in the README or the guide. The log folder `C:\ArcLogs\GoldImagePrep\` is unchanged.
-- **Folder renamed from `gold-image/` to `windows-build/`**, to match the "Windows build standard" name: it now holds the in-place and existing-machine scripts as well as gold-image prep. The one-liner URLs change with it (`.../windows-automations/main/windows-build/...` after v1.8). GitHub doesn't redirect file paths, so saved `/gold-image/` one-liners stop working at the same release as the script renames. Internal names stay: the `C:\ArcLogs\GoldImagePrep\` log folder, the `ArcGoldImageResume` task and the guide's file name.
+- **Folder renamed from `gold-image/` to `windows-build/`**, to match the "Windows build standard" name: it now holds the in-place and existing-machine scripts as well as gold-image prep. The one-liner URLs change with it (`.../windows-automations/develop/windows-build/...` after v1.8). GitHub doesn't redirect file paths, so saved `/gold-image/` one-liners stop working at the same release as the script renames. Internal names stay: the `C:\ArcLogs\GoldImagePrep\` log folder, the `ArcGoldImageResume` task and the guide's file name.
 - **Engineer guide renamed "Windows build standard: gold image or in place"** (Confluence page 1511489537, same page and link) now that the scripts also build in place. It gains a "Deploying one machine in place" section and a "What's planned" table. The README heading and the guide name in each script's help follow it. The script file names and the one-liner URLs didn't change with the guide (see the renames below).
-- **Repository moved to the `Arc-UK-Systems` organisation and renamed `windows-automations`.** The `/develop/` one-liners and fetch URLs now point at `https://raw.githubusercontent.com/Arc-UK-Systems/windows-automations/main/...`. GitHub redirects the old `Arc-hub-tech/Automations` URLs, so anything saved elsewhere keeps working, but it now depends on that redirect - use the new URL. The same change went to `main` as v1.7.1 / v0.2.2 / v1.0.1.
+- **Repository moved to the `Arc-UK-Systems` organisation and renamed `windows-automations`.** The `/develop/` one-liners and fetch URLs now point at `https://raw.githubusercontent.com/Arc-UK-Systems/windows-automations/develop/...`. GitHub redirects the old `Arc-hub-tech/Automations` URLs, so anything saved elsewhere keeps working, but it now depends on that redirect - use the new URL. The same change went to `main` as v1.7.1 / v0.2.2 / v1.0.1.
 - **Script header help brought up to date with v1.7 (all three scripts).** The comment-based headers still described the pre-v1.4 flow ("reboot, verify, then sysprep", "a reboot is required after this script", stage 2 resuming "at your next logon"). The step lists also covered only part of what each script does: W11 listed 7 of its steps and left out FSLogix, BitLocker, hardening, tuning and the answer file. The headers now give:
   - the full stage-1 step list in run order, plus stage 2 (WebRTC redirector on W11 and RDSH, appx re-sweep, BitLocker check, Sentinel reminder, sysprep prompt);
   - the automatic reboot and auto-logon into stage 2;

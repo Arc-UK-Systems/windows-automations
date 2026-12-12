@@ -2,7 +2,7 @@
 
 Arc's standard Windows build, as PowerShell scripts. Every build ends with the same security baseline. There are three ways to use them:
 
-- **Gold image:** turn a fresh install into a sysprep-ready template, then clone it. Each clone renames itself and joins the domain on first boot. See [Gold image: run order](#gold-image-run-order).
+- **Gold image:** turn a fresh install into a sysprep-ready template, then clone it. Each clone renames itself and joins the domain on first boot. See [Gold image: run order](#gold-image-run-order). If the template has to be customised and signed off first (customer apps, UAT), split it into a base install and a later sysprep prep: see [Customise, then sysprep](#customise-then-sysprep-b-then-s).
 - **In place:** build one fresh machine and put it straight into service, with no sysprep. It gets its final name and domain join at the end of the build. On W11 there's also a **desktop** mode for physical PCs and laptops, without the VDI-only steps. See [In-place deploy](#in-place-deploy-no-sysprep).
 - **Already in service:** check a live machine against the security baseline and apply what's missing on request, without rebuilding or rebooting it. See [Existing machines](#existing-machines-lite).
 
@@ -14,6 +14,10 @@ Arc's standard Windows build, as PowerShell scripts. Every build ends with the s
 | `Prep-Lite.ps1` | Machines **already in service** (W11, RDSH or Server): check against the security baseline, apply on request, never reboots |
 
 The three build scripts run on a fresh install, in an elevated PowerShell session, in **two stages**. **Stage 1** asks its questions, installs the standard app set, debloats, applies the security baseline and tunes performance, then **reboots itself**. **Stage 2** starts on its own after an automatic sign-in and finishes off: for a gold image it **asks before running sysprep /generalize**; in place it renames the machine and joins the domain. 7-Zip and SumatraPDF come from winget (skipped with a warning if winget isn't on the image); Office, Teams, the WebRTC redirector and FSLogix come from Microsoft's evergreen links.
+
+7-Zip and SumatraPDF are optional: the build scripts ask at the start (default yes on W11 and RDSH, no on Server), or add `-CommonApps Yes` / `-CommonApps No`.
+
+Every run also writes **ticket notes**, a short plain-text summary of what it did, skipped or warned about, to `C:\ArcLogs\GoldImagePrep\TicketNotes.txt` and prints them at the end for the Autotask ticket. On a template the file is deleted when sysprep starts, so copy the notes at the sysprep prompt.
 
 Each script's full step list, in run order, is in its header: `Get-Help .\Prep-W11.ps1 -Full` (from v1.8; earlier versions' help block wasn't picked up by `Get-Help`, so read the top of the file instead).
 
@@ -32,7 +36,7 @@ The download one-liners below are **live**: whatever sits on the branch they poi
 
 All three build scripts use the same **two-stage, download-then-run** flow. This section is the gold-image path; for a single machine, see [In-place deploy](#in-place-deploy-no-sysprep).
 
-**Before you start:** begin from a fresh Windows install on the template VM (Server templates: Desktop Experience, not Server Core) and sign in as the local admin account the image should keep (e.g. XXXAdmin), **not** the built-in Administrator and not a domain account. The script adopts that account as the standing admin and disables the built-in Administrator; run as anyone else, it skips the account step. Snapshot/checkpoint the VM first so a failed step is cheap to retry.
+**Before you start:** begin from a fresh Windows install on the template VM (Server templates: Desktop Experience, not Server Core) and sign in as the local admin account the image should keep (e.g. XXXAdmin), **not** the built-in Administrator and not a domain account. The script adopts that account as the standing admin and disables the built-in Administrator; run as anyone else, it skips the account step. From v1.9 you can also run it as the built-in Administrator (all a fresh Server install has): it then asks for the admin account's name and creates it, and stage 2 signs in as that account. Use a password unique to the customer, stored in IT Glue. Snapshot/checkpoint the VM first so a failed step is cheap to retry.
 
 1. **Download then run** the prep script on the template VM (elevated) — do *not* pipe it with `irm | iex`, because the auto-reboot needs a script file on disk to resume from. Paste as a **single line** (multi-line paste breaks in the console); it saves the script next to the logs and runs it. Swap the filename for the template you're building:
 
@@ -45,7 +49,7 @@ All three build scripts use the same **two-stage, download-then-run** flow. This
    ```powershell
    $p="$env:SystemDrive\ArcLogs\GoldImagePrep\Prep-W11.ps1"; md (Split-Path $p) -Force|Out-Null; irm https://raw.githubusercontent.com/Arc-UK-Systems/windows-automations/main/windows-build/Prep-W11.ps1 -OutFile $p; Set-ExecutionPolicy Bypass -Scope Process -Force; & $p
    ```
-   At the start it asks for the **standing-admin password** (note it down: LAPS rotates it after deployment, but you need it for console access until then), whether clones should **join a domain** (domain, OU and join account; the OU is checked against AD before it's baked in), and a **computer-name prefix** (up to 8 characters; each clone gets a random 6-character suffix at its own first boot). **Stage 1** installs/configures/writes the answer file, sets a temporary one-shot auto-logon, then reboots automatically. The VM **auto-logs-in** and **stage 2** resumes by itself (via a one-time elevated scheduled task): installs the Remote Desktop WebRTC redirector (W11/RDSH - it can't install until after the reboot), re-sweeps appx, checks BitLocker, and **prompts yes/no before syspreping**. Each stage is logged to `C:\ArcLogs\GoldImagePrep\`. If a step fails, the script stops, closes the log and shows the error; fix the cause and run it again (work already done is skipped). Optional steps such as the winget apps and the WebRTC redirector warn and carry on instead.
+   At the start it asks for the **standing-admin password** (unique to the customer and stored in IT Glue: LAPS rotates it after deployment, but you need it for console access until then), whether clones should **join a domain** (domain, OU and join account; the OU is checked against AD before it's baked in), and a **computer-name prefix** (up to 8 characters; each clone gets a random 6-character suffix at its own first boot; or `?` for specific names, typed at each clone's console at its first boot). **Stage 1** installs/configures/writes the answer file, sets a temporary one-shot auto-logon, then reboots automatically. The VM **auto-logs-in** and **stage 2** resumes by itself (via a one-time elevated scheduled task): installs the Remote Desktop WebRTC redirector (W11/RDSH - it can't install until after the reboot), re-sweeps appx, checks BitLocker, and **prompts yes/no before syspreping**. Each stage is logged to `C:\ArcLogs\GoldImagePrep\`. If a step fails, the script stops, closes the log and shows the error; fix the cause and run it again (work already done is skipped). Optional steps such as the winget apps and the WebRTC redirector warn and carry on instead.
 
 2. **On RDSH/Server**, stage 2 pauses at a reminder to **install/enrol Sentinel** (Defender is removed on those templates) and — on RDSH — verify Office/Teams, before you answer yes. The prompt waits, so do those in another window first. RDS licensing mode/server is **not** set by the RDSH script: set it by GPO on the clones, or uncomment the registry block in the script's session-host tweaks section.
 
@@ -70,7 +74,23 @@ In place, the script:
 - **skips** the unprovisioned-appx sweep, the BitLocker decrypt and device-encryption block, the `unattend.xml` answer file and sysprep;
 - **asks for the machine's full computer name** (blank keeps the current one) instead of a clone prefix, plus the same optional domain join (OU checked against AD).
 
-The name and join details are saved for stage 2 in `C:\ArcLogs\GoldImagePrep\InPlaceDeploy.clixml`, with the join password DPAPI-encrypted to the standing admin. Stage 2 installs the WebRTC redirector (W11/RDSH) and shows the reminders (enrol Sentinel on RDSH/Server, verify Office/Teams on W11/RDSH). It then renames the machine and joins the domain in one step (`Add-Computer -NewName`), deletes the settings file, and asks before the final reboot. The join runs at the end of stage 2 rather than in stage 1 because a domain join before the reboot would break the automatic logon into stage 2. If the join fails, the script warns, still renames the machine, and leaves the join for you to do by hand. If stage 2 doesn't start by itself, run the saved script with `-Resume -InPlace`.
+The name and join details are saved for stage 2 in `C:\ArcLogs\GoldImagePrep\InPlaceDeploy.clixml`, with the join password DPAPI-encrypted to the machine and the file locked to Administrators and SYSTEM. Stage 2 installs the WebRTC redirector (W11/RDSH) and shows the reminders (enrol Sentinel on RDSH/Server, verify Office/Teams on W11/RDSH). It then renames the machine and joins the domain in one step (`Add-Computer -NewName`), deletes the settings file, and asks before the final reboot. The join runs at the end of stage 2 rather than in stage 1 because a domain join before the reboot would break the automatic logon into stage 2. If the join fails, the script warns, still renames the machine, and leaves the join for you to do by hand. If stage 2 doesn't start by itself, run the saved script with `-Resume -InPlace`.
+
+## Customise, then sysprep ([B] then [S])
+
+From v1.9. For a template that has to be customised, tested and signed off before it's sysprepped, split the gold-image build in two. All three build scripts have both modes.
+
+1. **[B] base install** (`-BaseInstall`, or answer B): on a fresh install, the full build and baseline, without the sysprep-only parts: no domain or naming questions, appx sweep, BitLocker decrypt, answer file or sysprep. It reboots into stage 2 as usual, then stops and leaves a marker that [S] looks for. On W11 it blocks automatic device encryption, so C: isn't encrypted while you work on it.
+2. **Customise and UAT.** Install the customer's apps and test. If UAT needs domain users, join the VM for UAT, then leave the domain and reboot before step 3, and delete its computer account in AD afterwards. Don't install agents with their own identity (Sentinel, Sophos, Datto RMM, backup): they go on each clone.
+3. **[S] sysprep prep** (`-SysprepOnly`, or answer S): one stage, no reboot. Run the saved script on the customised VM:
+
+   ```powershell
+   Set-ExecutionPolicy Bypass -Scope Process -Force; & "$env:SystemDrive\ArcLogs\GoldImagePrep\Prep-WS2025-RDSH.ps1" -SysprepOnly
+   ```
+
+   Before changing anything it checks for a completed [B] run, domain membership, a pending reboot, SentinelOne, Sophos or the Datto RMM agent, and (RDSH) the RD Session Host role, and asks before carrying on if any is found. It lists user profiles left by UAT and offers to delete them. Then it asks for the admin password again (it goes into the answer file) and the domain and naming questions, sweeps appx, decrypts BitLocker, writes the answer file and gives the usual sysprep prompt, with the ticket notes to copy first.
+
+Clones from a [B] then [S] template behave exactly like gold-image clones.
 
 ## Existing machines (Lite)
 
