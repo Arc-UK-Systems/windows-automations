@@ -711,6 +711,19 @@ Build complete - no rename or domain join to finish, no reboot needed." -Foregro
             Add-TicketNote "Built-in Administrator's profile ($($bp.LocalPath)) removed from the template."
         } catch { Write-BuildWarning "Could not remove the built-in Administrator's profile ($($bp.LocalPath)) - $($_.Exception.Message.Trim()). Delete it before sysprep." }
     }
+    # defaultuser0 is a temporary account Windows setup (OOBE) sometimes leaves
+    # behind, with its profile. Nothing uses it; remove both so they aren't in
+    # every clone.
+    $du = Get-LocalUser -Name 'defaultuser0' -ErrorAction SilentlyContinue
+    $dp = Get-CimInstance Win32_UserProfile | Where-Object { $_.LocalPath -like '*\defaultuser0' -and -not $_.Loaded }
+    if ($du -or $dp) {
+        try {
+            if ($dp) { $dp | Remove-CimInstance -ErrorAction Stop }
+            if ($du) { Remove-LocalUser -Name 'defaultuser0' -ErrorAction Stop }
+            Write-Host "  leftover Windows setup account defaultuser0 removed from the template." -ForegroundColor Green
+            Add-TicketNote "Leftover Windows setup account defaultuser0$(if ($dp) { ' and its profile' }) removed from the template."
+        } catch { Write-BuildWarning "Could not remove defaultuser0 - $($_.Exception.Message.Trim()). Delete its profile before sysprep." }
+    }
 
     Invoke-AppxSweep
     Invoke-SysprepPrompt -RerunHint "re-run this script with -Resume"
