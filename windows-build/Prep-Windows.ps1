@@ -39,13 +39,14 @@
 
  BUILDS ([1]-[3]): start from a fresh install, logged in as any local admin
  (the built-in Administrator is fine). The script asks for the standing local
- admin's name (Enter = arc_local_admin, or e.g. XXXAdmin) and password, creates
- it, then disables the built-in Administrator; stage 2 logs in as that account.
+ admin's name (Enter = the named local admin you're signed in as, otherwise
+ arc_local_admin; or type e.g. XXXAdmin) and password, creates or reuses it,
+ then disables the built-in Administrator; stage 2 logs in as that account.
  Use a password unique to the customer and store it in IT Glue. Elevated PowerShell, then paste
  this as ONE line - it saves the script under C:\ArcLogs\WindowsBuild and
  runs it (the stage-2 resume needs a real file on disk, so don't irm|iex):
 
-   $p="$env:SystemDrive\ArcLogs\WindowsBuild\Prep-Windows.ps1"; md (Split-Path $p) -Force|Out-Null; irm https://raw.githubusercontent.com/Arc-UK-Systems/windows-automations/main/windows-build/Prep-Windows.ps1 -OutFile $p; Set-ExecutionPolicy Bypass -Scope Process -Force; & $p
+   [Net.ServicePointManager]::SecurityProtocol='Tls12'; $p="$env:SystemDrive\ArcLogs\WindowsBuild\Prep-Windows.ps1"; md (Split-Path $p) -Force|Out-Null; irm https://raw.githubusercontent.com/Arc-UK-Systems/windows-automations/develop/windows-build/Prep-Windows.ps1 -OutFile $p; Set-ExecutionPolicy Bypass -Scope Process -Force; & $p
 
  Add e.g. -Target RDSH -Mode Base to the end to skip the questions.
  Add -AdminName XXXAdmin to skip the admin name question, and -CommonApps
@@ -1658,6 +1659,10 @@ $builtin   = Get-LocalUser | Where-Object { $_.SID.Value -like 'S-1-5-*-500' }
 # The standing admin's name: -AdminName, else asked (Enter = the default). [S]
 # offers the account its [B] run used. A per-customer name (e.g. XXXAdmin) is fine.
 $defaultAdmin = $StandingAdminName
+# Signed in as a named local admin (e.g. XXXAdmin, the v1.x habit)? Offer that
+# account, so Enter keeps it rather than adding a second admin to the image.
+$me = [System.Security.Principal.WindowsIdentity]::GetCurrent()
+if ($me.Name -like "$env:COMPUTERNAME\*" -and $me.User.Value -notlike 'S-1-5-*-500') { $defaultAdmin = $env:USERNAME }
 if ($DeploySysprepOnly -and (Test-Path $BaseDoneFile)) {
     $saved = Get-Content -LiteralPath $BaseDoneFile -ErrorAction SilentlyContinue | Where-Object { $_ -like 'AdminUser=*' } | Select-Object -First 1
     if ($saved -and $saved.Length -gt 10) { $defaultAdmin = $saved.Substring(10) }

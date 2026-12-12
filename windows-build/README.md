@@ -1,27 +1,31 @@
 # Windows build standard
 
-Arc's standard Windows build, as PowerShell scripts. Every build ends with the same security baseline. There are three ways to use them:
+Arc's standard Windows build, as one PowerShell script: `Prep-Windows.ps1` (from 2.0; it replaces the v1.x scripts `Prep-W11.ps1`, `Prep-WS2025-RDSH.ps1`, `Prep-WS2025-Server.ps1` and `Prep-Lite.ps1`). Every build ends with the same security baseline. It asks two questions, then lists what the run will do and asks "Go ahead?" before changing anything.
 
-- **Gold image:** turn a fresh install into a sysprep-ready template, then clone it. Each clone renames itself and joins the domain on first boot. See [Gold image: run order](#gold-image-run-order). If the template has to be customised and signed off first (customer apps, UAT), split it into a base install and a later sysprep prep: see [Customise, then sysprep](#customise-then-sysprep-b-then-s).
-- **In place:** build one fresh machine and put it straight into service, with no sysprep. It gets its final name and domain join at the end of the build. On W11 there's also a **desktop** mode for physical PCs and laptops, without the VDI-only steps. See [In-place deploy](#in-place-deploy-no-sysprep).
-- **Already in service:** check a live machine against the security baseline and apply what's missing on request, without rebuilding or rebooting it. See [Existing machines](#existing-machines-lite).
-
-New to the scripts? The engineer guide, [`docs/GoldImage-Confluence-Guide.md`](docs/GoldImage-Confluence-Guide.md), starts with a short step-by-step quick start for each of these jobs.
-
-| Script | For |
+| 1 of 2: what is it? (`-Target`) | |
 | --- | --- |
-| `Prep-W11.ps1` | Windows 11: VDI desktops (gold image or in place), or a physical PC or laptop (desktop mode) |
-| `Prep-WS2025-RDSH.ps1` | Windows Server 2025 RD Session Hosts (gold image or in place) |
-| `Prep-WS2025-Server.ps1` | Windows Server 2025 member, application and file servers (gold image or in place) |
-| `Prep-Lite.ps1` | Machines **already in service** (W11, RDSH or Server): check against the security baseline, apply on request, never reboots |
+| `W11` | Windows 11: a virtual desktop (VDI) or a physical PC or laptop |
+| `RDSH` | Windows Server 2025 RD Session Host |
+| `Server` | Windows Server 2025, any other role (file, application, print, FSLogix profile share) |
+| `Existing` | A machine **already in service** (W11, RDSH or Server): check against the security baseline, apply on request, never reboots |
 
-The three build scripts run on a fresh install, in an elevated PowerShell session, in **two stages**. **Stage 1** asks its questions, installs the standard app set, debloats, applies the security baseline and tunes performance, then **reboots itself**. **Stage 2** starts on its own after an automatic sign-in and finishes off: for a gold image it **asks before running sysprep /generalize**; in place it renames the machine and joins the domain. 7-Zip and SumatraPDF come from winget (skipped with a warning if winget isn't on the image); Office, Teams, the WebRTC redirector and FSLogix come from Microsoft's evergreen links.
+| 2 of 2: how is it used? (`-Mode`) | |
+| --- | --- |
+| `Gold` | Turn a fresh install into a sysprep-ready template, then clone it. Each clone renames itself and joins the domain on first boot. See [Gold image: run order](#gold-image-run-order) |
+| `InPlace` | Build this fresh machine and put it straight into service, with no sysprep: optional static IP, then its final name and domain join at the end of the build. See [In-place deploy](#in-place-deploy-no-sysprep) |
+| `Desktop` | W11 only: in place on a physical PC or laptop, without the VDI-only steps |
+| `Base`, then `Sysprep` | A template that's customised and signed off (customer apps, UAT) before sysprep. See [Customise, then sysprep](#customise-then-sysprep-base-then-sysprep) |
+| `Check`, then `Apply` | Existing machines only. See [Existing machines](#existing-machines) |
 
-7-Zip and SumatraPDF are optional: the build scripts ask at the start (default yes on W11 and RDSH, no on Server), or add `-CommonApps Yes` / `-CommonApps No`.
+Add both to the end of the one-liner to skip the questions, for example `-Target RDSH -Mode Base`. Other switches: `-AdminName XXXAdmin` (the standing admin's name), `-CommonApps Yes|No` (7-Zip and SumatraPDF), `-InstallLanguagePack` (en-GB menus).
 
-Every run also writes **ticket notes**, a short plain-text summary of what it did, skipped or warned about, to `C:\ArcLogs\GoldImagePrep\TicketNotes.txt` and prints them at the end for the Autotask ticket. On a template the file is deleted when sysprep starts, so copy the notes at the sysprep prompt.
+New to the script? The engineer guide, [`docs/GoldImage-Confluence-Guide.md`](docs/GoldImage-Confluence-Guide.md), starts with a short step-by-step quick start for each job, and "What's new in 2.0" maps the v1.x scripts and switches to the new ones.
 
-Each script's full step list, in run order, is in its header: `Get-Help .\Prep-W11.ps1 -Full` (from v1.8; earlier versions' help block wasn't picked up by `Get-Help`, so read the top of the file instead).
+Builds run on a fresh install, in an elevated PowerShell session, in **two stages**. **Stage 1** asks its questions, installs the standard app set, debloats, applies the security baseline and tunes performance, then **reboots itself**. **Stage 2** starts on its own after an automatic sign-in and finishes off: for a gold image it **asks before running sysprep /generalize**; in place it sets the static IP, renames the machine and joins the domain. 7-Zip and SumatraPDF come from winget (optional: default yes on W11 and RDSH, no on Server; skipped with a warning if winget isn't there); Office, Teams, the WebRTC redirector and FSLogix come from Microsoft's evergreen links.
+
+Every run also writes **ticket notes**, a short plain-text summary of what it did, skipped or warned about, to `C:\ArcLogs\WindowsBuild\TicketNotes.txt` and prints them at the end for the Autotask ticket. On a template the file is deleted when sysprep starts, so copy the notes at the sysprep prompt.
+
+The full step list, by target and mode, is in the script's header: `Get-Help .\Prep-Windows.ps1 -Full`.
 
 See `CHANGELOG.md` for version history. The engineer guide (Confluence source, "Windows build standard: gold image or in place" in the Data Center space) is `docs/GoldImage-Confluence-Guide.md`.
 
@@ -30,30 +34,24 @@ See `CHANGELOG.md` for version history. The engineer guide (Confluence source, "
 The download one-liners below are **live**: whatever sits on the branch they point at is what runs on a template. So the repo uses two branches:
 
 - **`main` — production.** The one-liners here and in each script header fetch from `.../main/...`; `main` is what operators build from. Only validated releases land here, and it is **branch-protected** — changes arrive by pull request, not direct push.
-- **`develop` — work in progress.** On `develop` the same one-liners point at `.../develop/...` and `$ScriptVersion` carries a `-dev` suffix (e.g. `1.8.0-dev`), so a dev build's start-up banner is obviously not production. Do all WIP here (or on short-lived feature branches off it).
+- **`develop` — work in progress.** On `develop` the same one-liners point at `.../develop/...` and `$ScriptVersion` carries a `-dev` suffix (e.g. `2.0-dev`), so a dev build's start-up banner is obviously not production. Do all WIP here (or on short-lived feature branches off it).
 
-**Cutting a release:** `develop` also carries other tools' unreleased work, so cut a release branch from `main`, take `windows-build/` from `develop` (`git checkout develop -- windows-build`), and land it on `main` by PR. As part of the cut, revert the one-liner URLs to `/main/`, drop the `-dev` suffix from `$ScriptVersion` (e.g. `1.8.0-dev` → `1.8`), move `CHANGELOG` `[Unreleased]` → `[vX.Y] - <date>`, and tag `vX.Y`. All four scripts share one version — bump in lockstep.
+**Cutting a release:** `develop` also carries other tools' unreleased work, so cut a release branch from `main`, take `windows-build/` from `develop` with `git checkout --no-overlay develop -- windows-build` (plain `git checkout develop -- windows-build` keeps files deleted on `develop`, such as the v1.x scripts at 2.0), and land it on `main` by PR. As part of the cut, revert the one-liner URLs to `/main/`, drop the `-dev` suffix from `$ScriptVersion` (e.g. `2.0-dev` → `2.0`), move `CHANGELOG` `[Unreleased]` → `[vX.Y] - <date>`, and tag `vX.Y`.
 
 ## Gold image: run order
 
-All three build scripts use the same **two-stage, download-then-run** flow. This section is the gold-image path; for a single machine, see [In-place deploy](#in-place-deploy-no-sysprep).
+This section is the gold-image path; for a single machine, see [In-place deploy](#in-place-deploy-no-sysprep).
 
-**Before you start:** begin from a fresh Windows install on the template VM (Server templates: Desktop Experience, not Server Core) and sign in as the local admin account the image should keep (e.g. XXXAdmin), **not** the built-in Administrator and not a domain account. The script adopts that account as the standing admin and disables the built-in Administrator; run as anyone else, it skips the account step. From v1.9 you can also run it as the built-in Administrator (all a fresh Server install has): it then asks for the admin account's name and creates it, and stage 2 signs in as that account. Use a password unique to the customer, stored in IT Glue. Snapshot/checkpoint the VM first so a failed step is cheap to retry.
+**Before you start:** begin from a fresh Windows install on the template VM (Server templates: Desktop Experience, not Server Core), signed in as a local admin, not a domain account. The built-in Administrator is fine (all a fresh Server install has). The script asks for the standing admin account's name: Enter takes the default (the named local admin you're signed in as, otherwise `arc_local_admin`), or type a per-customer name such as XXXAdmin. It creates the account (or resets an existing one's password), disables the built-in Administrator, and stage 2 signs in as that account. Use a password unique to the customer, stored in IT Glue. Snapshot/checkpoint the VM first so a failed step is cheap to retry.
 
-1. **Download then run** the prep script on the template VM (elevated) — do *not* pipe it with `irm | iex`, because the auto-reboot needs a script file on disk to resume from. Paste as a **single line** (multi-line paste breaks in the console); it saves the script next to the logs and runs it. Swap the filename for the template you're building:
-
-   | Template | Script |
-   |---|---|
-   | W11 VDI | `Prep-W11.ps1` |
-   | WS2025 RDSH | `Prep-WS2025-RDSH.ps1` |
-   | WS2025 Server | `Prep-WS2025-Server.ps1` |
+1. **Download then run** the script on the template VM (elevated) — do *not* pipe it with `irm | iex`, because the auto-reboot needs a script file on disk to resume from. Paste as a **single line** (multi-line paste breaks in the console); it saves the script next to the logs and runs it:
 
    ```powershell
-   $p="$env:SystemDrive\ArcLogs\GoldImagePrep\Prep-W11.ps1"; md (Split-Path $p) -Force|Out-Null; irm https://raw.githubusercontent.com/Arc-UK-Systems/windows-automations/develop/windows-build/Prep-W11.ps1 -OutFile $p; Set-ExecutionPolicy Bypass -Scope Process -Force; & $p
+   [Net.ServicePointManager]::SecurityProtocol='Tls12'; $p="$env:SystemDrive\ArcLogs\WindowsBuild\Prep-Windows.ps1"; md (Split-Path $p) -Force|Out-Null; irm https://raw.githubusercontent.com/Arc-UK-Systems/windows-automations/develop/windows-build/Prep-Windows.ps1 -OutFile $p; Set-ExecutionPolicy Bypass -Scope Process -Force; & $p
    ```
-   At the start it asks for the **standing-admin password** (unique to the customer and stored in IT Glue: LAPS rotates it after deployment, but you need it for console access until then), whether clones should **join a domain** (domain, OU and join account; the OU is checked against AD before it's baked in), and a **computer-name prefix** (up to 8 characters; each clone gets a random 6-character suffix at its own first boot; or `?` for specific names, typed at each clone's console at its first boot). **Stage 1** installs/configures/writes the answer file, sets a temporary one-shot auto-logon, then reboots automatically. The VM **auto-logs-in** and **stage 2** resumes by itself (via a one-time elevated scheduled task): installs the Remote Desktop WebRTC redirector (W11/RDSH - it can't install until after the reboot), re-sweeps appx, checks BitLocker, and **prompts yes/no before syspreping**. Each stage is logged to `C:\ArcLogs\GoldImagePrep\`. If a step fails, the script stops, closes the log and shows the error; fix the cause and run it again (work already done is skipped). Optional steps such as the winget apps and the WebRTC redirector warn and carry on instead.
+   Answer the target (1-3) and **G**, read the plan and go ahead. It then asks for the **standing admin's name and password** (unique to the customer and stored in IT Glue: LAPS rotates it after deployment, but you need it for console access until then), whether clones should **join a domain** (domain, OU and join account; the OU is checked against AD before it's baked in), a **computer-name prefix** (up to 8 characters; each clone gets a random 6-character suffix at its own first boot; or `?` for specific names, typed at each clone's console at its first boot), and 7-Zip/SumatraPDF. **Stage 1** installs/configures/writes the answer file, sets a temporary one-shot auto-logon, then reboots automatically. The VM **auto-logs-in** and **stage 2** resumes by itself (via a one-time elevated scheduled task): installs the Remote Desktop WebRTC redirector (W11/RDSH - it can't install until after the reboot), removes the built-in Administrator's profile and `defaultuser0`, re-sweeps appx, checks BitLocker, warns about any SentinelOne/Sophos/Datto RMM agent, shows the ticket notes, and **prompts yes/no before syspreping**. Each stage is logged to `C:\ArcLogs\WindowsBuild\`. If a step fails, the script stops, closes the log and shows the error; fix the cause and run it again (work already done is skipped). Optional steps such as the winget apps and the WebRTC redirector warn and carry on instead. If stage 2 doesn't start, run the saved script with `-Resume`.
 
-2. **On RDSH/Server**, stage 2 pauses at a reminder to **install/enrol Sentinel** (Defender is removed on those templates) and — on RDSH — verify Office/Teams, before you answer yes. The prompt waits, so do those in another window first. RDS licensing mode/server is **not** set by the RDSH script: set it by GPO on the clones, or uncomment the registry block in the script's session-host tweaks section.
+2. **On RDSH/Server**, stage 2 pauses at a reminder that Defender was removed and **SentinelOne is deployed from Datto RMM on each clone** (never in the template), and — on RDSH — to verify Office/Teams, before you answer yes. The prompt waits, so do those in another window first. RDS licensing mode/server is **not** set by the script: set it by GPO on the clones, or uncomment the registry block in the script's session-host tweaks section.
 
 3. **Validate the answer file in WSIM** (below) any time before the stage-2 sysprep prompt.
 
@@ -64,45 +62,49 @@ All three build scripts use the same **two-stage, download-then-run** flow. This
 
 ## In-place deploy (no sysprep)
 
-From v1.8, each script can build **this** machine for service instead of making a template. The first question at the start of stage 1 is the build mode: **G** gold image (the default) or **I** in place. To skip the question, add `-InPlace` to the end of the one-liner (`... & $p -InPlace`).
+Answer **I** to the second question, or add `-Mode InPlace` (with `-Target`). The starting point is the same as for a gold image: a fresh Windows install. For a machine that's already in use, use `-Target Existing` below. W11 in place is the VDI build, for virtual desktops.
 
-The starting point is the same as for a gold image: a fresh Windows install, with you signed in as the local admin to keep. For a machine that's already in use, use the Lite script below. W11 in place is still the VDI build, for virtual desktops.
-
-**W11 on a physical PC or laptop:** answer **D** (desktop) to the build-mode question, or add `-Desktop`. It's in place, but without the VDI-only steps: Office uses normal activation instead of shared computer licensing, Teams isn't marked as VDI, FSLogix and the WebRTC redirector are skipped, Remote Desktop is left off, and the tuning keeps only the privacy/telemetry tasks. BitLocker is left for Intune or GPO to turn on and back up; stage 2 reports whether C: is encrypted.
+**W11 on a physical PC or laptop:** answer **D** (desktop), or `-Target W11 -Mode Desktop`. It's in place, but without the VDI-only steps: Office uses normal activation instead of shared computer licensing, Teams isn't marked as VDI, FSLogix and the WebRTC redirector are skipped, Remote Desktop is left off, and the tuning keeps only the privacy/telemetry tasks. BitLocker is left for Intune or GPO to turn on and back up; stage 2 reports whether C: is encrypted.
 
 In place, the script:
 
 - **does the same** admin setup, installs, Defender removal (RDSH/Server), hardening and performance tuning, with the same two-stage auto-reboot;
 - **skips** the unprovisioned-appx sweep, the BitLocker decrypt and device-encryption block, the `unattend.xml` answer file and sysprep;
-- **asks for the machine's full computer name** (blank keeps the current one) instead of a clone prefix, plus the same optional domain join (OU checked against AD).
+- **asks for the machine's full computer name** (blank keeps the current one) instead of a clone prefix, the same optional domain join (OU checked against AD), and an optional **static IPv4** (the adapter's current settings are the defaults; the last number of an IP or gateway can be typed on its own; the gateway's subnet and an address already in use are checked).
 
-The name and join details are saved for stage 2 in `C:\ArcLogs\GoldImagePrep\InPlaceDeploy.clixml`, with the join password DPAPI-encrypted to the machine and the file locked to Administrators and SYSTEM. Stage 2 installs the WebRTC redirector (W11/RDSH) and shows the reminders (enrol Sentinel on RDSH/Server, verify Office/Teams on W11/RDSH). It then renames the machine and joins the domain in one step (`Add-Computer -NewName`), deletes the settings file, and asks before the final reboot. The join runs at the end of stage 2 rather than in stage 1 because a domain join before the reboot would break the automatic logon into stage 2. If the join fails, the script warns, still renames the machine, and leaves the join for you to do by hand. If stage 2 doesn't start by itself, run the saved script with `-Resume -InPlace`.
+The name, join and IP details are saved for stage 2 in `C:\ArcLogs\WindowsBuild\BuildState.clixml`, with the join password DPAPI-encrypted to the machine and the file locked to Administrators and SYSTEM. Stage 2 installs the WebRTC redirector (W11/RDSH) and shows the reminders (SentinelOne from Datto RMM on RDSH/Server, verify Office/Teams on W11/RDSH). It then sets the static IP (back to DHCP if Windows refuses it), renames the machine and joins the domain in one step (`Add-Computer -NewName`), deletes the settings file, and asks before the final reboot. The join runs at the end of stage 2 rather than in stage 1 because a domain join before the reboot would break the automatic logon into stage 2. If the join fails, the script warns, still renames the machine, and leaves the join for you to do by hand.
 
-## Customise, then sysprep ([B] then [S])
+## Customise, then sysprep (Base then Sysprep)
 
-From v1.9. For a template that has to be customised, tested and signed off before it's sysprepped, split the gold-image build in two. All three build scripts have both modes.
+For a template that has to be customised, tested and signed off before it's sysprepped, split the gold-image build in two. Every build target has both modes.
 
-1. **[B] base install** (`-BaseInstall`, or answer B): on a fresh install, the full build and baseline, without the sysprep-only parts: no domain or naming questions, appx sweep, BitLocker decrypt, answer file or sysprep. It reboots into stage 2 as usual, then stops and leaves a marker that [S] looks for. On W11 it blocks automatic device encryption, so C: isn't encrypted while you work on it.
-2. **Customise and UAT.** Install the customer's apps and test. If UAT needs domain users, join the VM for UAT, then leave the domain and reboot before step 3, and delete its computer account in AD afterwards. Don't install agents with their own identity (Sentinel, Sophos, Datto RMM, backup): they go on each clone.
-3. **[S] sysprep prep** (`-SysprepOnly`, or answer S): one stage, no reboot. Run the saved script on the customised VM:
+1. **[B] base install** (`-Mode Base`, or answer B): on a fresh install, the full build and baseline, without the sysprep-only parts: no domain or naming questions, appx sweep, BitLocker decrypt, answer file or sysprep. It reboots into stage 2 as usual, then stops and leaves a marker (`BaseInstall.complete`, with the admin account's name) that [S] looks for. On W11 it blocks automatic device encryption, so C: isn't encrypted while you work on it.
+2. **Customise and UAT.** Install the customer's apps and test. If UAT needs domain users, join the VM for UAT, then leave the domain and reboot before step 3, and delete its computer account in AD afterwards. Don't install agents with their own identity (SentinelOne, Sophos, Datto RMM, backup): they go on each clone.
+3. **[S] sysprep prep** (`-Mode Sysprep`, or answer S): one stage, no reboot. Run the saved script on the customised VM:
 
    ```powershell
-   Set-ExecutionPolicy Bypass -Scope Process -Force; & "$env:SystemDrive\ArcLogs\GoldImagePrep\Prep-WS2025-RDSH.ps1" -SysprepOnly
+   Set-ExecutionPolicy Bypass -Scope Process -Force; & "$env:SystemDrive\ArcLogs\WindowsBuild\Prep-Windows.ps1" -Target RDSH -Mode Sysprep
    ```
 
-   Before changing anything it checks for a completed [B] run, domain membership, a pending reboot, SentinelOne, Sophos or the Datto RMM agent, and (RDSH) the RD Session Host role, and asks before carrying on if any is found. It lists user profiles left by UAT and offers to delete them. Then it asks for the admin password again (it goes into the answer file) and the domain and naming questions, sweeps appx, decrypts BitLocker, writes the answer file and gives the usual sysprep prompt, with the ticket notes to copy first.
+   After "Go ahead?", and before changing anything, it checks for a completed [B] run, domain membership, a pending reboot, SentinelOne, Sophos or the Datto RMM agent, and (RDSH) the RD Session Host role, and asks before carrying on if any is found. It lists user profiles left by UAT and offers to delete them. Then it asks for the admin account (Enter keeps the one [B] created) and its password again (it goes into the answer file) and the domain and naming questions, sweeps appx, decrypts BitLocker, writes the answer file and gives the usual sysprep prompt, with the ticket notes to copy first.
 
 Clones from a [B] then [S] template behave exactly like gold-image clones.
 
-## Existing machines (Lite)
+## Existing machines
 
-`Prep-Lite.ps1` brings a machine that's **already in service** up to the same security baseline, without rebuilding it. One script for W11 (PCs and virtual desktops), RDSH and Server; it detects which. Check is read-only:
+`-Target Existing` brings a machine that's **already in service** up to the same security baseline, without rebuilding it. It covers W11 (PCs and virtual desktops), RDSH and Server, and detects which. Check is read-only:
 
 ```powershell
-[Net.ServicePointManager]::SecurityProtocol='Tls12'; $p="$env:SystemDrive\ArcLogs\WindowsStandard\Prep-Lite.ps1"; md (Split-Path $p) -Force|Out-Null; irm https://raw.githubusercontent.com/Arc-UK-Systems/windows-automations/develop/windows-build/Prep-Lite.ps1 -OutFile $p; Set-ExecutionPolicy Bypass -Scope Process -Force; & $p -Phase Check
+[Net.ServicePointManager]::SecurityProtocol='Tls12'; $p="$env:SystemDrive\ArcLogs\WindowsBuild\Prep-Windows.ps1"; md (Split-Path $p) -Force|Out-Null; irm https://raw.githubusercontent.com/Arc-UK-Systems/windows-automations/develop/windows-build/Prep-Windows.ps1 -OutFile $p; Set-ExecutionPolicy Bypass -Scope Process -Force; & $p -Target Existing -Mode Check
 ```
 
-When the change is approved, run the saved copy with `-Phase Apply`. It asks once for the live-safe items, once for the items that wait for a reboot, and once per risk group (firewall, UAC, NTLM, TLS, SMB signing, SMBv1, Remote Desktop security, lockout), with the risk stated. Every question defaults to No.
+When the change is approved, run the saved copy with Apply:
+
+```powershell
+Set-ExecutionPolicy Bypass -Scope Process -Force; & "$env:SystemDrive\ArcLogs\WindowsBuild\Prep-Windows.ps1" -Target Existing -Mode Apply
+```
+
+It asks once for the live-safe items, once for the items that wait for a reboot, and once per risk group (firewall, UAC, NTLM, TLS, SMB signing, SMBv1, Remote Desktop security, lockout), with the risk stated. Every question defaults to No.
 
 - **Never** reboots, signs in by itself, installs anything, or changes accounts, the computer name, domain membership, apps, BitLocker or whether Remote Desktop is on.
 - **Defender:** stays on W11. On RDSH and Server it's removed only once SentinelOne or Sophos is installed and running.
