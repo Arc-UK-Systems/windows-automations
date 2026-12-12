@@ -6,11 +6,24 @@ All notable changes to `Prep-W11.ps1`, `Prep-WS2025-RDSH.ps1`, `Prep-WS2025-Serv
 
 _Work in progress on the `develop` branch. `$ScriptVersion` is `1.9.0-dev` here; the download one-liners point at `/develop/`. On the next release cut these revert to `/main/` and `$ScriptVersion` drops the `-dev` suffix._
 
+### Added
+- **Base install [B] and sysprep prep [S] modes (all three build scripts).** For a template that has to be customised, tested and signed off (customer apps, UAT) before it is sysprepped. Contributed by an Arc engineer on the RDSH script, then reviewed and ported to Server and W11. [B] (`-BaseInstall`) is the gold-image build without its sysprep-only parts: no domain or naming questions, appx sweep, BitLocker decrypt, answer file or sysprep. It reboots into stage 2 as usual, then stops and leaves a `BaseInstall.complete` marker. On W11 it still blocks automatic device encryption, so C: isn't encrypted during the gap. [S] (`-SysprepOnly`) runs later, in one stage with no reboot, on the customised VM. It re-enters the admin password, asks the domain and naming questions, sweeps appx, decrypts BitLocker, writes the answer file and gives the usual sysprep prompt. Before it changes anything, [S] checks for:
+  - a completed [B] run (the marker);
+  - domain membership (join for UAT if needed, then leave the domain and reboot before [S]);
+  - a pending reboot (CBS, Windows Update, pending file renames, a pending rename);
+  - agents that register their own ID, which sysprep doesn't reset: SentinelOne, Sophos and the Datto RMM agent;
+  - on RDSH, the RD Session Host role.
+  Any of these asks before carrying on, defaulting to no. It then lists user profiles left by UAT and offers to delete them.
+- **Ticket notes (all three build scripts).** Every run appends a short plain-text summary of what it did, skipped or warned about to `C:\ArcLogs\GoldImagePrep\TicketNotes.txt`, one headed block per run and never a password, and prints the notes at the end ready to paste into the Autotask ticket. Build warnings go into the notes automatically (through a `Write-BuildWarning` helper; prompts that just ask again stay out). At the sysprep prompt the notes are shown, with a reminder to copy them; the file is deleted when sysprep starts, so it isn't copied into every clone. If sysprep is declined, the script reminds you to delete it before syspreping by hand.
+
 ### Changed
+- **7-Zip and SumatraPDF are optional on all three build scripts.** Asked with the other questions at the start (or `-CommonApps Yes` / `-CommonApps No`): default yes on W11 and RDSH, default no on Server, which didn't install them before.
+- **Sysprep prompt: Sentinel is not enrolled in the image.** It used to suggest enrolling Sentinel before sysprep if the image needed EDR, which would give every clone the same agent ID. It now says to enrol Sentinel on each clone after deployment, and warns if SentinelOne, Sophos or the Datto RMM agent is installed.
 - README retitled "Windows build standard", with an opening that covers all three uses (gold image, in place including W11 desktop mode, and the Lite check for machines in service); the gold-image steps are now under "Gold image: run order". Docs only, also patched onto `main` without a version change.
 - Engineer guide: the Reference table links to the folder, changelog, README and guide source on GitHub.
 
 ### Fixed
+- **FSLogix install retries if another installation is in progress (W11, RDSH).** With 7-Zip and SumatraPDF not selected, FSLogix can start while Teams provisioning or a Store/Office update still holds Windows Installer, and it failed with 1618 / 0x80070652. It now waits 60 seconds and retries, up to five tries.
 - Engineer guide: the example start-up banner now shows `v1.8`, not `v1.7`.
 
 ## [v1.8] - 2026-12-10

@@ -68,13 +68,14 @@ The first line of the output and of the log shows the script name and version, f
 
 ### The questions
 
-From v1.8 the first question is the build mode, "Gold image or in place? (G/i)"; on W11 it's "Gold image, in place or desktop? (G/i/d)". Press Enter or G for a template; the rest of this section and "Stage 1" and "Stage 2" describe that. For I, see "Deploying one machine in place". For D, see "W11 on a physical PC or laptop: desktop mode".
+The first question is the build mode: G gold image, I in place, and on W11 D desktop. From 1.9.0-dev (in testing on develop) there are also B base install and S sysprep prep, for a template that's customised before sysprep. Press Enter or G for a template; the rest of this section and "Stage 1" and "Stage 2" describe that. For I, see "Deploying one machine in place". For D, see "W11 on a physical PC or laptop: desktop mode". For B and S, see "Customising a template before sysprep".
 
 | Question | What to enter |
 |---|---|
 | Password for the account, then Confirm password | The standing admin password. It becomes the account's real password straight away, and the clones use it too. Note it down: LAPS rotates it after deployment, but you need it for console access until then |
 | Join a domain on first boot? | y or n. For y: the domain name (for example corp.contoso.com), the OU distinguished name (blank for the default Computers container), the join account, and its password twice |
 | Computer name prefix | Up to 8 characters; a longer prefix is shortened. Leave it blank to keep Windows' own random name |
+| Install 7-Zip and SumatraPDF? (from 1.9.0-dev) | Enter for the default: yes on W11 and RDSH, no on Server. Or add `-CommonApps Yes` or `-CommonApps No` to the one-liner |
 
 The script checks the OU before going on. It signs in to the domain with the join account: if the OU doesn't exist it asks again, which catches typos such as U= for OU=. If the domain can't be reached from the build network, it warns and carries on without checking, so double-check the OU, because every clone uses it.
 
@@ -94,7 +95,11 @@ After the reboot the VM signs in by itself and stage 2 opens in a PowerShell win
 
 → checks that the C: drive is decrypted;
 
-→ on RDSH and Server, reminds you to enrol Sentinel, and on RDSH, to check that Office and Teams open. The prompt waits, so do these in another window first;
+→ on W11 and RDSH, reminds you to check that Office and Teams open. The prompt waits, so do this in another window first;
+
+→ on RDSH and Server, reminds you that Sentinel is enrolled on each clone after deployment, not in the image: an agent in the image gives every clone the same identity. From 1.9.0-dev it warns if SentinelOne, Sophos or the Datto RMM agent is installed;
+
+→ from 1.9.0-dev, shows the ticket notes for the Autotask ticket. Copy them now: the notes file is deleted when sysprep starts, so it isn't copied into every clone;
 
 → asks "Run sysprep /generalize /shutdown now? (y/N)".
 
@@ -191,6 +196,40 @@ The script doesn't turn on BitLocker, so it never handles a recovery key. Intune
 | Sentinel (RDSH and Server) | Enrolled before the machine goes into service |
 | BitLocker (desktop mode) | On, with the recovery key backed up to AD or Entra |
 
+## Customising a template before sysprep
+
+From 1.9.0-dev (in testing on develop). Use this when a template has to be customised, tested and signed off before it's sysprepped, for example the customer's apps and a short UAT. The gold-image build is split in two, with your customisation in the middle. All three build scripts have both modes, and the clones behave exactly like gold-image clones.
+
+Until the next release, B and S are only in the develop version of the scripts: in the one-liner, change `/main/` to `/develop/`. The banner then shows `v1.9.0-dev`. Tested on Hyper-V lab VMs for all three scripts (base install, sysprep prep with a pending reboot, a test Datto RMM agent and a UAT profile in place, and on RDSH a real sysprep and clone boot); not yet on a real customer build.
+
+### The steps
+
+→ **B, base install.** On a fresh install, answer B to the first question, or add `-BaseInstall` to the one-liner. It runs the full build and baseline, without the parts that only prepare for sysprep: no domain or naming questions, no per-user app sweep, no BitLocker decryption, no answer file and no sysprep. It reboots into stage 2 as usual, then stops. On W11 it stops Windows encrypting C: in the meantime.
+
+→ **Customise and test.** Install the customer's apps and run UAT. If UAT needs domain users, join the VM for UAT, then leave the domain and reboot before the next step, and delete its computer account in AD afterwards. Don't install Sentinel, Sophos, the Datto RMM agent or a backup agent: each registers its own identity, which sysprep doesn't reset, so they go on each clone.
+
+→ **S, sysprep prep.** On the customised VM, run the saved script with `-SysprepOnly`, changing the filename for your template:
+
+```
+Set-ExecutionPolicy Bypass -Scope Process -Force; & "$env:SystemDrive\ArcLogs\GoldImagePrep\Prep-WS2025-RDSH.ps1" -SysprepOnly
+```
+
+It runs in one go, with no reboot. It asks for the standing admin password again, because it goes into the answer file, then the domain and naming questions. It removes per-user apps, decrypts C:, writes the answer file and gives the same sysprep prompt as stage 2.
+
+### What sysprep prep checks first
+
+Before it changes anything, S checks the VM. If any of these is found it explains, and asks before carrying on; the answer defaults to no.
+
+| Check | Why |
+| --- | --- |
+| No completed base install | S doesn't do the installs or the baseline. Run B first |
+| Joined to a domain | Sysprep doesn't support a domain-joined machine. Leave the domain and reboot first |
+| A reboot is pending | Windows servicing, Windows Update or an installer is waiting for a restart. Sysprep can fail or capture a half-finished install. Reboot first |
+| SentinelOne, Sophos or the Datto RMM agent installed | Every clone would share its identity. Uninstall it, or follow the vendor's golden-image steps |
+| RD Session Host role missing (RDSH) | This doesn't look like an RDSH base install |
+
+It then lists any user profiles left from UAT and offers to delete them. Left in place, they're copied into every clone, with any cached Office or Teams sign-in.
+
 ## Existing machines: the Lite check
 
 From v1.8, `Prep-Lite.ps1` brings a machine that's already in service up to the build standard's security baseline, without rebuilding it. One script covers W11 PCs and virtual desktops, RDSH and servers; it detects which from the operating system and the RD Session Host role.
@@ -259,7 +298,7 @@ The log is in `C:\ArcLogs\WindowsStandard\`.
 | Windows Defender removed; Sentinel replaces it | No | Yes | Yes |
 | Microsoft 365 Apps | Yes | Yes | No |
 | New Teams, for all users | Yes | Yes | No |
-| 7-Zip and SumatraPDF, through winget | Yes | Yes | No |
+| 7-Zip and SumatraPDF, through winget | Optional, default yes | Optional, default yes | Optional, default no |
 | FSLogix agent, installed but not turned on | Yes, not in desktop mode | Yes | No |
 | Consumer apps removed | Yes | No | No |
 | Consumer content, Widgets and suggestions turned off | Yes | No | No |
@@ -367,6 +406,7 @@ After the first boot, sign in as the standing admin and check:
 | Log | Where |
 |---|---|
 | Template build, one per stage | `C:\ArcLogs\GoldImagePrep\<script>_<date-time>.log` on the template |
+| Ticket notes (from 1.9.0-dev) | `C:\ArcLogs\GoldImagePrep\TicketNotes.txt`, one block per run. Deleted when sysprep starts; kept on an in-place machine |
 | Clone rename and domain join | `C:\Windows\Temp\ArcDomainJoin.log` on the clone |
 | Microsoft 365 Apps install | `C:\Windows\Temp\<computer>-<date>-<time>.log` on the template |
 | Sysprep | `C:\Windows\System32\Sysprep\Panther\setuperr.log` on the template |
@@ -397,6 +437,8 @@ When you move to a new Windows build, check the answer file with Windows System 
 | A clone didn't join the domain | Read `ArcDomainJoin.log`: the FAILED line gives the reason. Join it by hand |
 | In place: "domain join FAILED" in stage 2 | The domain couldn't be reached or the join account was refused. The machine was still renamed. Reboot, then join it by hand |
 | In place: stage 2 doesn't start | Run the saved script with `-Resume -InPlace`, or `-Resume -Desktop` for desktop mode |
+| Sysprep prep stops at "Continue anyway?" | One of its checks found a problem: see "What sysprep prep checks first". Fix it and run `-SysprepOnly` again |
+| "Profile ... is in use - not deleted" | That user is still signed in. Sign them out, delete the profile in System Properties, User Profiles, then sysprep |
 | In place: "Couldn't read the saved name/domain settings" | The settings file was missing or unreadable, for example after signing in as a different account. Rename and join the machine by hand |
 
 ## What's new in v1.8
