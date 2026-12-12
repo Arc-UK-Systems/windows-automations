@@ -64,7 +64,7 @@ $p="$env:SystemDrive\ArcLogs\GoldImagePrep\Prep-W11.ps1"; md (Split-Path $p) -Fo
 
 Use this download-then-run form, not `irm | iex`. The automatic reboot needs a script file on disk to resume from; a piped run warns that it can't resume, and you then reboot by hand and run the saved script with `-Resume`.
 
-The first line of the output and of the log shows the script name and version, for example `Prep-W11.ps1  v1.8`.
+The first line of the output and of the log shows the script name and version, for example `Prep-W11.ps1  v1.9`.
 
 ### The questions
 
@@ -441,6 +441,17 @@ When you move to a new Windows build, check the answer file with Windows System 
 | Sysprep prep stops at "Continue anyway?" | One of its checks found a problem: see "What sysprep prep checks first". Fix it and run `-SysprepOnly` again |
 | "Profile ... is in use - not deleted" | That user is still signed in. Sign them out, delete the profile in System Properties, User Profiles, then sysprep |
 | In place: "Couldn't read the saved name/domain settings" | The settings file was missing or unreadable, for example after signing in as a different account. Rename and join the machine by hand |
+
+## What's new in v1.9
+
+| Item | Where it's described |
+|---|---|
+| Base install [B] and sysprep prep [S]: customise, test and sign off a template before sysprep | "Customising a template before sysprep" |
+| The script creates the standing admin account when you run it as the built-in Administrator | "Before you run it" |
+| Specific clone names: answer ? to the prefix question and type each clone's name at its first boot | "Before you run it" and the questions table |
+| Ticket notes for the Autotask ticket, shown at the end of each run | "Stage 2" and "Logs" |
+| 7-Zip and SumatraPDF are optional | The questions table |
+| Gold image removes the built-in Administrator's profile and the leftover defaultuser0 account | "Stage 2" |
 
 ## What's new in v1.8
 
