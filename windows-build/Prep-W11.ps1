@@ -352,8 +352,9 @@ function ConvertTo-PSStringLiteral {
 $ResumeTaskName = "ArcGoldImageResume"
 # In-place mode only: the computer name and domain-join details collected in
 # stage 1, handed to stage 2, which does the rename/join and deletes the file.
-# Written with Export-Clixml, so the join password is DPAPI-encrypted to the
-# standing admin (the account stage 2 runs as) - never plaintext on disk.
+# Written with Export-Clixml; the join password inside is DPAPI-encrypted to
+# this machine and the file is locked to Administrators and SYSTEM - never
+# plaintext on disk.
 $InPlaceStateFile = "$env:SystemDrive\ArcLogs\GoldImagePrep\InPlaceDeploy.clixml"
 # Base-install mode only: marks a [B] build so a manual "-Resume" that forgot
 # -BaseInstall still finishes as a base install (no sysprep prompt). Removed
@@ -421,8 +422,11 @@ function Register-GoldImageResume {
     try {
         $action    = New-ScheduledTaskAction -Execute "powershell.exe" `
                         -Argument "-NoProfile -ExecutionPolicy Bypass -WindowStyle Normal -File `"$PSCommandPath`" $resumeArgs"
-        $trigger   = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"
-        $principal = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType Interactive -RunLevel Highest
+        # Stage 2 runs as the standing admin - the auto-logon account, which
+        # the script may have just created - not necessarily who runs stage 1.
+        $taskUser  = if ($StandingAdminReady) { "$env:COMPUTERNAME\$AdminUser" } else { "$env:USERDOMAIN\$env:USERNAME" }
+        $trigger   = New-ScheduledTaskTrigger -AtLogOn -User $taskUser
+        $principal = New-ScheduledTaskPrincipal -UserId $taskUser -LogonType Interactive -RunLevel Highest
         # A VM can report as "on battery", which the default task settings would
         # block; no execution time limit so it isn't killed while waiting at the
         # sysprep prompt. No start-delay set, so it fires as promptly as the
@@ -680,7 +684,16 @@ if ($Resume) {
 
         $state = $null
         if (Test-Path $InPlaceStateFile) {
-            try { $state = Import-Clixml -Path $InPlaceStateFile }
+            try {
+                $state = Import-Clixml -Path $InPlaceStateFile
+                if ($state.JoinPassword) {
+                    Add-Type -AssemblyName System.Security
+                    $jp = [System.Text.Encoding]::UTF8.GetString([System.Security.Cryptography.ProtectedData]::Unprotect(
+                        [Convert]::FromBase64String($state.JoinPassword), $null, 'LocalMachine'))
+                    $state.Credential = New-Object System.Management.Automation.PSCredential($state.JoinUser, (ConvertTo-SecureString $jp -AsPlainText -Force))
+                    $jp = $null
+                }
+            }
             catch { Write-BuildWarning "Couldn't read the saved name/domain settings ($InPlaceStateFile): $($_.Exception.Message.Trim()) - rename/join this machine by hand." }
         }
         $needReboot = $false
@@ -725,6 +738,19 @@ Build complete - no rename or domain join to finish, no reboot needed." -Foregro
         Add-TicketNote "Outstanding: customise and UAT (leave the domain and reboot first if joined for UAT); then run the script with -SysprepOnly [S] to template and sysprep. Agents go on each clone, not in the image."
         Complete-Run
         return
+    }
+
+    # Signed in as the built-in Administrator for stage 1, its profile would
+    # be copied into every clone. The account is disabled by now, so remove
+    # the profile (unless it's somehow in use).
+    $bp = Get-CimInstance Win32_UserProfile | Where-Object { $_.SID -like 'S-1-5-*-500' -and -not $_.Loaded }
+    $ba = Get-LocalUser | Where-Object { $_.SID.Value -like 'S-1-5-*-500' }
+    if ($bp -and $ba -and -not $ba.Enabled) {
+        try {
+            $bp | Remove-CimInstance -ErrorAction Stop
+            Write-Host "  built-in Administrator's profile ($($bp.LocalPath)) removed from the template." -ForegroundColor Green
+            Add-TicketNote "Built-in Administrator's profile ($($bp.LocalPath)) removed from the template."
+        } catch { Write-BuildWarning "Could not remove the built-in Administrator's profile ($($bp.LocalPath)) - $($_.Exception.Message.Trim()). Delete it before sysprep." }
     }
 
     Invoke-AppxSweep
@@ -848,8 +874,8 @@ if ($DeployDesktop) {
 
 # ---------------------------------------------------------------
 # 0. Standard local admin account - ADOPTS the currently logged-in
-#    user as the standing admin, so log in as the account the image
-#    should keep (e.g. XXXAdmin) before running. Then disables the
+#    user as the standing admin; signed in as the built-in
+#    Administrator, it CREATES the named admin (e.g. XXXAdmin) instead. Then disables the
 #    built-in Administrator (found by SID -500, so renaming doesn't
 #    fool it) - unless that's who is running the script.
 # ---------------------------------------------------------------
@@ -862,9 +888,23 @@ $StandingAdminReady = $false
 
 if (-not $cur) {
     Write-BuildWarning "'$AdminUser' is not a LOCAL account (domain/Entra?). Log in as the local admin the image should keep and rerun. Continuing without account changes."
-} elseif ($builtin.Name -eq $AdminUser) {
-    Write-BuildWarning "You are logged in as the BUILT-IN Administrator. Log in as a named admin (e.g. XXXAdmin) instead - the built-in account should end up disabled, not be the standing admin. Skipping account step."
 } else {
+    if ($builtin.Name -eq $AdminUser) {
+        # Signed in as the built-in Administrator (a fresh Server install has
+        # only that account): create - or adopt, if it already exists - the
+        # named standing admin, instead of making the engineer create it, sign
+        # out and back in first. Stage 2 then runs as that account.
+        Write-Host "  You're signed in as the built-in Administrator, which ends up disabled." -ForegroundColor Cyan
+        Write-Host "  The script creates the standing local admin for you (or uses it, if it already exists)." -ForegroundColor Cyan
+        $reserved = @($builtin.Name, 'Administrator', 'Guest', 'DefaultAccount', 'WDAGUtilityAccount')
+        while ($true) {
+            $n = (Read-Host "  Name for the standing local admin account, e.g. XXXAdmin").Trim()
+            if ($n -match '^[A-Za-z0-9][A-Za-z0-9._-]{0,19}$' -and $reserved -notcontains $n) { break }
+            Write-Warning "'$n' can't be used: 1-20 letters, digits, dots, hyphens or underscores, starting with a letter or digit, and not a built-in account name."   # input retry - not a ticket note
+        }
+        $AdminUser = $n
+    }
+    $existing = Get-LocalUser -Name $AdminUser -ErrorAction SilentlyContinue
     Write-Host "  set a password for '$AdminUser' - it becomes the account's real password now," -ForegroundColor Cyan
     if ($DeployInPlace -or $DeployBase) {
         Write-Host "  and it is used once for the automatic logon into stage 2." -ForegroundColor Cyan
@@ -875,22 +915,38 @@ if (-not $cur) {
         Write-Host "  and the same value is declared in unattend.xml later so OOBE skips account creation." -ForegroundColor Cyan
     }
     Write-Host "  Use a password unique to this customer and store it in IT Glue now: LAPS rotates it after deployment, but you need it for console access until then." -ForegroundColor Cyan
-    do {
+    while ($true) {
         $AdminPasswordSecure  = Read-Host -AsSecureString "  Password for $AdminUser"
         $AdminPasswordConfirm = Read-Host -AsSecureString "  Confirm password"
         $p1 = [System.Net.NetworkCredential]::new('', $AdminPasswordSecure).Password
         $p2 = [System.Net.NetworkCredential]::new('', $AdminPasswordConfirm).Password
-        if ($p1 -ne $p2) { Write-Warning "Passwords didn't match - try again." }   # input retry - not a ticket note
-    } while ($p1 -ne $p2)
+        if ($p1 -ne $p2) { Write-Warning "Passwords didn't match - try again."; continue }   # input retry - not a ticket note
+        try {
+            if ($existing) {
+                Set-LocalUser -Name $AdminUser -Password $AdminPasswordSecure -PasswordNeverExpires $true -AccountNeverExpires `
+                    -Description "Arc standing local admin - LAPS managed" -ErrorAction Stop
+            } else {
+                New-LocalUser -Name $AdminUser -Password $AdminPasswordSecure -PasswordNeverExpires -AccountNeverExpires `
+                    -Description "Arc standing local admin - LAPS managed" -ErrorAction Stop | Out-Null
+            }
+            break
+        } catch {
+            # Usually the password policy (length/complexity) - ask again.
+            Write-Warning "Couldn't set that password: $($_.Exception.Message.Trim()) - try another."   # input retry - not a ticket note
+        }
+    }
     $p1 = $null; $p2 = $null; $AdminPasswordConfirm = $null
 
-    Set-LocalUser -Name $AdminUser -Password $AdminPasswordSecure -PasswordNeverExpires $true -AccountNeverExpires `
-        -Description "Arc standing local admin - LAPS managed"
     if (-not (Get-LocalGroupMember -Group "Administrators" -Member $AdminUser -ErrorAction SilentlyContinue)) {
         Add-LocalGroupMember -Group "Administrators" -Member $AdminUser
     }
-    Write-Host "  '$AdminUser' set as standing admin (LAPS rotates the password post-deploy)."
-    Add-TicketNote "Standing local admin '$AdminUser' - password set (never expires), member of Administrators."
+    if ($existing) {
+        Write-Host "  '$AdminUser' set as standing admin (LAPS rotates the password post-deploy)."
+        Add-TicketNote "Standing local admin '$AdminUser' - password set (never expires), member of Administrators."
+    } else {
+        Write-Host "  '$AdminUser' created as standing admin (LAPS rotates the password post-deploy)." -ForegroundColor Green
+        Add-TicketNote "Standing local admin '$AdminUser' - created by the script, password set (never expires), member of Administrators. Store the password in IT Glue."
+    }
     if ($builtin.Enabled) {
         Disable-LocalUser -SID $builtin.SID
         Write-Host "  built-in Administrator '$($builtin.Name)' disabled."
@@ -898,6 +954,9 @@ if (-not $cur) {
     } else {
         Write-Host "  built-in Administrator already disabled."
         Add-TicketNote "Built-in Administrator '$($builtin.Name)' - already disabled."
+    }
+    if ($AdminUser -ne $env:USERNAME) {
+        Write-Host "  This session carries on as $env:USERNAME; sign in as '$AdminUser' from now on (stage 2 does so automatically)." -ForegroundColor Yellow
     }
     $StandingAdminReady = $true
 }
@@ -987,14 +1046,20 @@ if ($DeployBase) {
             Add-TicketNote "Computer name: keeping $env:COMPUTERNAME."
         }
         # Hand the name/join details to stage 2 (see $InPlaceStateFile). The join
-        # password goes in as a PSCredential, which Export-Clixml DPAPI-encrypts.
-        $joinCred = $null
+        # password is DPAPI-encrypted to this MACHINE, not to the signed-in user
+        # (Export-Clixml's own encryption): stage 2 can run as a standing admin
+        # this run created, which couldn't read the signed-in user's key. The
+        # file is then locked to Administrators and SYSTEM.
+        $joinPw = $null
         if ($JoinDomain) {
-            $joinCred = New-Object System.Management.Automation.PSCredential($DomainJoinUser, (ConvertTo-SecureString $DomainJoinPasswordPlain -AsPlainText -Force))
+            Add-Type -AssemblyName System.Security
+            $joinPw = [Convert]::ToBase64String([System.Security.Cryptography.ProtectedData]::Protect(
+                [System.Text.Encoding]::UTF8.GetBytes($DomainJoinPasswordPlain), $null, 'LocalMachine'))
         }
-        @{ ComputerName = $InPlaceName; DomainName = $DomainName; OUPath = $DomainOU; Credential = $joinCred; Desktop = $DeployDesktop } |
+        @{ ComputerName = $InPlaceName; DomainName = $DomainName; OUPath = $DomainOU; JoinUser = $DomainJoinUser; JoinPassword = $joinPw; Desktop = $DeployDesktop } |
             Export-Clixml -Path $InPlaceStateFile -Force
-        $joinCred = $null; $DomainJoinPasswordPlain = $null
+        & icacls.exe $InPlaceStateFile /inheritance:r /grant:r '*S-1-5-32-544:F' '*S-1-5-18:F' | Out-Null
+        $joinPw = $null; $DomainJoinPasswordPlain = $null
     } else {
         $NamePrefix = (Read-Host "  Computer name prefix, e.g. XXX-VDI (blank = Windows' random name; ? = type each clone's name at its first boot)").Trim()
         if ($NamePrefix -eq '?') {

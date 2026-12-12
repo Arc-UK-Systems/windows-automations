@@ -44,7 +44,7 @@
 
 → **Start from a fresh install.** Install Windows on the VM; for Server, choose Desktop Experience. Don't join the domain: the clones do that.
 
-→ **Sign in as the admin account the image should keep,** for example XXXAdmin. Not the built-in Administrator, and not a domain account. The script adopts the signed-in account as the standing admin and disables the built-in Administrator. Run as anyone else, it skips the account step. If the account doesn't exist yet, create it first, with a password unique to this customer, and store the password in IT Glue.
+→ **Sign in as the admin account the image should keep,** for example XXXAdmin. Not the built-in Administrator, and not a domain account. The script adopts the signed-in account as the standing admin and disables the built-in Administrator. Run as anyone else, it skips the account step. From 1.9.0-dev you can also stay signed in as the built-in Administrator, which is all a fresh Server install has: the script asks for the admin account's name and creates it (or uses it, if it already exists), and stage 2 signs in as that account. Either way, use a password unique to this customer and store it in IT Glue.
 
 → **Have the domain details ready** if clones should join a domain: the domain name, the OU distinguished name, and a join account and its password.
 
@@ -72,6 +72,7 @@ The first question is the build mode: G gold image, I in place, and on W11 D des
 
 | Question | What to enter |
 |---|---|
+| Name for the standing local admin account (from 1.9.0-dev, only when signed in as the built-in Administrator) | The admin account to keep, for example XXXAdmin. The script creates it, or uses it if it already exists |
 | Password for the account, then Confirm password | The standing admin password. It becomes the account's real password straight away, and the clones use it too. Use a password unique to this customer and store it in IT Glue: LAPS rotates it after deployment, but you need it for console access until then |
 | Join a domain on first boot? | y or n. For y: the domain name (for example corp.contoso.com), the OU distinguished name (blank for the default Computers container), the join account, and its password twice |
 | Computer name prefix | Up to 8 characters; a longer prefix is shortened. Leave it blank to keep Windows' own random name. From 1.9.0-dev, enter ? for specific names: each clone then opens a window at its first boot asking for its name (1 to 15 letters, digits or hyphens), so someone has to type it at the console |
@@ -146,7 +147,7 @@ Use the same one-liner, then answer I to the first question. To skip the questio
 
 → **Skipped:** the per-user app sweep, the BitLocker decryption and the setting that keeps clones from encrypting, the answer file, and sysprep. They only exist to make a template generalise. BitLocker is left as it is.
 
-→ **The name and domain join** are saved for stage 2 in `C:\ArcLogs\GoldImagePrep\InPlaceDeploy.clixml`. The join password is encrypted so only the standing admin on this machine can read it, never in plain text.
+→ **The name and domain join** are saved for stage 2 in `C:\ArcLogs\GoldImagePrep\InPlaceDeploy.clixml`. The join password is encrypted to this machine, never in plain text, and only Administrators can read the file.
 
 ### Stage 2 in place
 
