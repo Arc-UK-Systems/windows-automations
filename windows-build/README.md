@@ -34,9 +34,9 @@ See `CHANGELOG.md` for version history. The engineer guide (Confluence source, "
 The download one-liners below are **live**: whatever sits on the branch they point at is what runs on a template. So the repo uses two branches:
 
 - **`main` — production.** The one-liners here and in each script header fetch from `.../main/...`; `main` is what operators build from. Only validated releases land here, and it is **branch-protected** — changes arrive by pull request, not direct push.
-- **`develop` — work in progress.** On `develop` the same one-liners point at `.../develop/...` and `$ScriptVersion` carries a `-dev` suffix (e.g. `2.0-dev`), so a dev build's start-up banner is obviously not production. Do all WIP here (or on short-lived feature branches off it).
+- **`develop` — work in progress.** On `develop` the same one-liners point at `.../develop/...` and `$ScriptVersion` carries a `-dev` suffix (e.g. `2.1.0-dev`), so a dev build's start-up banner is obviously not production. Do all WIP here (or on short-lived feature branches off it).
 
-**Cutting a release:** `develop` also carries other tools' unreleased work, so cut a release branch from `main`, take `windows-build/` from `develop` with `git checkout --no-overlay develop -- windows-build` (plain `git checkout develop -- windows-build` keeps files deleted on `develop`, such as the v1.x scripts at 2.0), and land it on `main` by PR. As part of the cut, revert the one-liner URLs to `/main/`, drop the `-dev` suffix from `$ScriptVersion` (e.g. `2.0-dev` → `2.0`), move `CHANGELOG` `[Unreleased]` → `[vX.Y] - <date>`, and tag `vX.Y`.
+**Cutting a release:** `develop` also carries other tools' unreleased work, so cut a release branch from `main`, take `windows-build/` from `develop` with `git checkout --no-overlay develop -- windows-build` (plain `git checkout develop -- windows-build` keeps files deleted on `develop`, such as the v1.x scripts at 2.0), and land it on `main` by PR. As part of the cut, revert the one-liner URLs to `/main/`, drop the `-dev` suffix from `$ScriptVersion` (e.g. `2.1.0-dev` → `2.1`), move `CHANGELOG` `[Unreleased]` → `[vX.Y] - <date>`, and tag `vX.Y`.
 
 ## Gold image: run order
 

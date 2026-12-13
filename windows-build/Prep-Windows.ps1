@@ -142,7 +142,7 @@ param(
     [string]$CommonApps = 'Ask'    # builds: install 7-Zip and SumatraPDF (Yes/No) without asking
 )
 
-$ScriptVersion = '2.0-dev'
+$ScriptVersion = '2.1.0-dev'
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference    = 'SilentlyContinue'   # Invoke-WebRequest is far faster without the progress UI

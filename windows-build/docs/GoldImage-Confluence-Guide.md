@@ -12,7 +12,7 @@
 >
 > → **Builds are for fresh installs only:** the server builds remove Defender and every build changes security settings. For a machine already in service, choose Existing: it checks the baseline and applies what's missing only when you say so, without rebuilding it or rebooting.
 
-> **Status:** version 2.0-dev on the develop branch, not yet released. Version 1.9 (four separate scripts) is still what the main branch serves and what engineers should use for customer work until 2.0 is released. 2.0 was tested on Hyper-V lab VMs: Server gold image with typed clone names, Server in place with a static IP, Windows 11 gold image, and RDSH base install then sysprep prep, each started as the built-in Administrator. Not yet tested on 2.0: a real sysprep and clone boot, a domain join, the Existing check and apply, Windows 11 desktop mode, the language pack, winget installing 7-Zip and SumatraPDF, and VMware.
+> **Status:** version 2.0 on the main branch, released 13 December 2026. Tested on Hyper-V lab VMs: Server gold image with typed clone names, Server in place with a static IP, Windows 11 gold image, and RDSH base install then sysprep prep, each started as the built-in Administrator. Not yet tested on 2.0: a real sysprep and clone boot, a domain join, the Existing check and apply, Windows 11 desktop mode, the language pack, winget installing 7-Zip and SumatraPDF, and VMware. Check those on first use and report anything unexpected to the script owner. Version 1.9 (four separate scripts) stays available at the v1.9 tag.
 
 > **New in 2.0:** the four scripts became one. `Prep-W11.ps1`, `Prep-WS2025-RDSH.ps1`, `Prep-WS2025-Server.ps1` and `Prep-Lite.ps1` are replaced by `Prep-Windows.ps1`, and logs move from `C:\ArcLogs\GoldImagePrep` and `C:\ArcLogs\WindowsStandard` to `C:\ArcLogs\WindowsBuild`. A one-liner or command saved for 1.x no longer works: see "What's new in 2.0" for the old and new switches.
 
@@ -116,7 +116,7 @@ Set-ExecutionPolicy Bypass -Scope Process -Force; & "$env:SystemDrive\ArcLogs\Wi
 
 Use this download-then-run form, not `irm | iex`. The automatic reboot needs a script file on disk to resume from; a piped run warns that it can't resume, and you then reboot by hand and run the saved script with `-Resume`.
 
-The first line of the output and of the log shows the script name and version, for example `Prep-Windows.ps1  v2.0-dev`.
+The first line of the output and of the log shows the script name and version, for example `Prep-Windows.ps1  v2.0`.
 
 ### The questions
 
