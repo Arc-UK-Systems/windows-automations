@@ -1,6 +1,20 @@
 # Changelog
 
-All notable changes to `Prep-W11.ps1`, `Prep-WS2025-RDSH.ps1`, `Prep-WS2025-Server.ps1` and `Prep-Lite.ps1`. Before v1.8 the build scripts were `Prep-W11-VDI-GoldenImage.ps1`, `Prep-WS2025-RDSH-Template.ps1` and `Prep-WS2025-Server-Template.ps1`; older entries below use those names.
+All notable changes to `Prep-Windows.ps1` (from v2.0) and, before it, `Prep-W11.ps1`, `Prep-WS2025-RDSH.ps1`, `Prep-WS2025-Server.ps1` and `Prep-Lite.ps1`. Before v1.8 the build scripts were `Prep-W11-VDI-GoldenImage.ps1`, `Prep-WS2025-RDSH-Template.ps1` and `Prep-WS2025-Server-Template.ps1`; older entries below use those names.
+
+## [v2.0] - 2026-12-13
+
+### Added
+- **`Prep-Windows.ps1`: one script for every build and existing machines.** Contributed by an Arc engineer, then reviewed. It replaces `Prep-W11.ps1`, `Prep-WS2025-RDSH.ps1`, `Prep-WS2025-Server.ps1` and `Prep-Lite.ps1` with two questions, or `-Target W11|RDSH|Server|Existing` and `-Mode Gold|InPlace|Desktop|Base|Sysprep|Check|Apply`. It lists what the run will do and asks "Go ahead?" before changing anything. New in it: a static IPv4 for in-place builds (the current settings are the defaults, the last number can be typed on its own, the gateway subnet and an address already in use are checked, applied in stage 2 before the domain join, back to DHCP on failure); the en-GB language pack is optional (`-InstallLanguagePack`); the answer file uses the system's own display language, so a clone from a US ISO doesn't fail OOBE; time is resynced; logs, ticket notes and the stage hand-off move to `C:\ArcLogs\WindowsBuild`.
+- **v1.9 features ported into it:** the standing admin's name is asked (Enter = the named local admin you're signed in as, otherwise `arc_local_admin`; or a per-customer name such as XXXAdmin; `-AdminName` skips the question; [S] offers the name its [B] run used), with the IT Glue password wording; 7-Zip and SumatraPDF optional (`-CommonApps`, default yes on W11 and RDSH, no on Server); `?` at the prefix question for specific clone names; [S] checks for a completed [B] (a `BaseInstall.complete` marker), a pending reboot and SentinelOne, Sophos or Datto RMM agents as well as domain membership, then offers to delete UAT profiles; ticket notes are shown before the sysprep prompt and deleted when sysprep starts; gold image stage 2 removes the built-in Administrator's profile and `defaultuser0`; the FSLogix install retries while another install holds Windows Installer; SentinelOne reminders say to deploy it from Datto RMM.
+
+### Removed
+- **`Prep-W11.ps1`, `Prep-WS2025-RDSH.ps1`, `Prep-WS2025-Server.ps1` and `Prep-Lite.ps1`**, replaced by `Prep-Windows.ps1`. Their one-liners and switches stop working at the 2.0 release: the engineer guide's "What's new in 2.0" maps each to its `-Target`/`-Mode` answer. v1.9 stays available at the `v1.9` tag.
+
+### Changed
+- **README and engineer guide rewritten for `Prep-Windows.ps1`:** one one-liner for every job, the two questions and common answers, static IP for in place, new log folder, an old-to-new switch table, updated troubleshooting. The status panel lists what isn't lab-tested yet.
+- **`Prep-Windows.ps1`: Guest is disabled by its well-known SID**, so a renamed or non-English Guest account is found.
+- **Engineer guide: quick start.** A short step-by-step section at the top for each job (gold image, in place, customise then sysprep, Lite check), linking to the detail. The status panel now describes v1.9. The README points to it.
 
 ## [v1.9] - 2026-12-12
 
