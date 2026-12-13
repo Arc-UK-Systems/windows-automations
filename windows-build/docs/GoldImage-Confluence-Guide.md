@@ -102,10 +102,30 @@ Add the answers to the end of the one-liner to skip the questions, for example `
 
 ## Running it
 
-Open PowerShell as Administrator on the machine and paste this as a single line. It saves the script next to the logs and runs it. The same line works for every build and for an existing machine.
+Open PowerShell as Administrator on the machine and paste the line for what you're working on, as a single line. It saves the script next to the logs and runs it. The `-Target` at the end answers the first question, so the script then asks only how the machine is used; leave it off to choose from the menu.
+
+### Windows 11
 
 ```
-[Net.ServicePointManager]::SecurityProtocol='Tls12'; $p="$env:SystemDrive\ArcLogs\WindowsBuild\Prep-Windows.ps1"; md (Split-Path $p) -Force|Out-Null; irm https://raw.githubusercontent.com/Arc-UK-Systems/windows-automations/develop/windows-build/Prep-Windows.ps1 -OutFile $p; Set-ExecutionPolicy Bypass -Scope Process -Force; & $p
+[Net.ServicePointManager]::SecurityProtocol='Tls12'; $p="$env:SystemDrive\ArcLogs\WindowsBuild\Prep-Windows.ps1"; md (Split-Path $p) -Force|Out-Null; irm https://raw.githubusercontent.com/Arc-UK-Systems/windows-automations/develop/windows-build/Prep-Windows.ps1 -OutFile $p; Set-ExecutionPolicy Bypass -Scope Process -Force; & $p -Target W11
+```
+
+### Windows Server 2025 RD Session Host
+
+```
+[Net.ServicePointManager]::SecurityProtocol='Tls12'; $p="$env:SystemDrive\ArcLogs\WindowsBuild\Prep-Windows.ps1"; md (Split-Path $p) -Force|Out-Null; irm https://raw.githubusercontent.com/Arc-UK-Systems/windows-automations/develop/windows-build/Prep-Windows.ps1 -OutFile $p; Set-ExecutionPolicy Bypass -Scope Process -Force; & $p -Target RDSH
+```
+
+### Windows Server 2025
+
+```
+[Net.ServicePointManager]::SecurityProtocol='Tls12'; $p="$env:SystemDrive\ArcLogs\WindowsBuild\Prep-Windows.ps1"; md (Split-Path $p) -Force|Out-Null; irm https://raw.githubusercontent.com/Arc-UK-Systems/windows-automations/develop/windows-build/Prep-Windows.ps1 -OutFile $p; Set-ExecutionPolicy Bypass -Scope Process -Force; & $p -Target Server
+```
+
+### Machine already in service
+
+```
+[Net.ServicePointManager]::SecurityProtocol='Tls12'; $p="$env:SystemDrive\ArcLogs\WindowsBuild\Prep-Windows.ps1"; md (Split-Path $p) -Force|Out-Null; irm https://raw.githubusercontent.com/Arc-UK-Systems/windows-automations/develop/windows-build/Prep-Windows.ps1 -OutFile $p; Set-ExecutionPolicy Bypass -Scope Process -Force; & $p -Target Existing
 ```
 
 To run the saved copy again, for example for sysprep prep or Apply:
@@ -553,7 +573,7 @@ The four scripts are one, `Prep-Windows.ps1`, with the same build and baseline. 
 
 | Item | Location |
 |---|---|
-| Script | [windows-build on GitHub](https://github.com/Arc-UK-Systems/windows-automations/tree/main/windows-build), in the Arc-UK-Systems/windows-automations repository: `Prep-Windows.ps1` from 2.0, main branch once released |
+| Script | [windows-build on GitHub](https://github.com/Arc-UK-Systems/windows-automations/tree/main/windows-build), in the Arc-UK-Systems/windows-automations repository, main branch: `Prep-Windows.ps1` |
 | Change history | [CHANGELOG.md](https://github.com/Arc-UK-Systems/windows-automations/blob/main/windows-build/CHANGELOG.md) |
 | Branching, release process and WSIM steps | [README.md](https://github.com/Arc-UK-Systems/windows-automations/blob/main/windows-build/README.md) |
 | This guide's source | [docs/GoldImage-Confluence-Guide.md](https://github.com/Arc-UK-Systems/windows-automations/blob/main/windows-build/docs/GoldImage-Confluence-Guide.md) |
