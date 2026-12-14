@@ -33,8 +33,10 @@
     One-liner (elevated PowerShell). Downloads to C:\ArcLogs\AvdHybrid and runs
     from there, so put avd-hybrid.config.json in that folder first or pass the
     values as parameters. Not for irm | iex: the config path needs $PSScriptRoot.
+    No quote marks on purpose: a VM console typing pasted text can turn ' and "
+    into # and ~.
 
-    $p="$env:SystemDrive\ArcLogs\AvdHybrid\Install-AvdHybridSessionHost.ps1"; md (Split-Path $p) -Force|Out-Null; irm https://raw.githubusercontent.com/Arc-UK-Systems/windows-automations/develop/avd-hybrid/Install-AvdHybridSessionHost.ps1 -OutFile $p; Set-ExecutionPolicy Bypass -Scope Process -Force; & $p
+    [Net.ServicePointManager]::SecurityProtocol=3072; $p=Join-Path $env:SystemDrive ArcLogs\AvdHybrid\Install-AvdHybridSessionHost.ps1; md (Split-Path $p) -Force|Out-Null; irm https://raw.githubusercontent.com/Arc-UK-Systems/windows-automations/develop/avd-hybrid/Install-AvdHybridSessionHost.ps1 -OutFile $p; Set-ExecutionPolicy Bypass -Scope Process -Force; & $p
 
 .EXAMPLE
     .\Install-AvdHybridSessionHost.ps1
@@ -73,7 +75,7 @@ param(
     [pscredential]$ServicePrincipalCredential
 )
 
-$ScriptVersion = '0.3.0-dev'
+$ScriptVersion = '0.3.1-dev'
 
 $LogRoot = "$env:SystemDrive\ArcLogs\AvdHybrid"
 New-Item -ItemType Directory -Path $LogRoot -Force | Out-Null

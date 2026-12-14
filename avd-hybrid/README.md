@@ -61,10 +61,13 @@ and the Entra join, and stops before sign-in if any required value is missing.
 ### Running it
 
 One-liner (elevated PowerShell). It downloads the script to `C:\ArcLogs\AvdHybrid\`
-and runs it from there. Values can also be added as parameters after `& $p`:
+and runs it from there. Values can also be added as parameters after `& $p`.
+Paste it as a single line. It has no quote marks on purpose: a VM console that
+types pasted text (Hyper-V's Type clipboard text) can turn `'` and `"` into `#`
+and `~`, which breaks the line (`The term '~$env:SystemDrive...' is not recognized`):
 
 ```powershell
-$p="$env:SystemDrive\ArcLogs\AvdHybrid\Install-AvdHybridSessionHost.ps1"; md (Split-Path $p) -Force|Out-Null; irm https://raw.githubusercontent.com/Arc-UK-Systems/windows-automations/develop/avd-hybrid/Install-AvdHybridSessionHost.ps1 -OutFile $p; Set-ExecutionPolicy Bypass -Scope Process -Force; & $p
+[Net.ServicePointManager]::SecurityProtocol=3072; $p=Join-Path $env:SystemDrive ArcLogs\AvdHybrid\Install-AvdHybridSessionHost.ps1; md (Split-Path $p) -Force|Out-Null; irm https://raw.githubusercontent.com/Arc-UK-Systems/windows-automations/develop/avd-hybrid/Install-AvdHybridSessionHost.ps1 -OutFile $p; Set-ExecutionPolicy Bypass -Scope Process -Force; & $p
 ```
 
 Do not run it through `irm | iex`: the config file beside the script can't be
