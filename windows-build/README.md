@@ -44,10 +44,10 @@ This section is the gold-image path; for a single machine, see [In-place deploy]
 
 **Before you start:** begin from a fresh Windows install on the template VM (Server templates: Desktop Experience, not Server Core), signed in as a local admin, not a domain account. The built-in Administrator is fine (all a fresh Server install has). The script asks for the standing admin account's name: Enter takes the default (the named local admin you're signed in as, otherwise `arc_local_admin`), or type a per-customer name such as XXXAdmin. It creates the account (or resets an existing one's password), disables the built-in Administrator, and stage 2 signs in as that account. Use a password unique to the customer, stored in IT Glue. Snapshot/checkpoint the VM first so a failed step is cheap to retry.
 
-1. **Download then run** the script on the template VM (elevated) — do *not* pipe it with `irm | iex`, because the auto-reboot needs a script file on disk to resume from. Paste as a **single line** (multi-line paste breaks in the console); it saves the script next to the logs and runs it:
+1. **Download then run** the script on the template VM (elevated) — do *not* pipe it with `irm | iex`, because the auto-reboot needs a script file on disk to resume from. Paste as a **single line** (multi-line paste breaks in the console); it saves the script next to the logs and runs it. The commands have no quote marks on purpose: a VM console that types pasted text (Hyper-V's Type clipboard text) can turn `'` and `"` into `#` and `~`, leaving PowerShell at a `>>` prompt:
 
    ```powershell
-   [Net.ServicePointManager]::SecurityProtocol='Tls12'; $p="$env:SystemDrive\ArcLogs\WindowsBuild\Prep-Windows.ps1"; md (Split-Path $p) -Force|Out-Null; irm https://raw.githubusercontent.com/Arc-UK-Systems/windows-automations/main/windows-build/Prep-Windows.ps1 -OutFile $p; Set-ExecutionPolicy Bypass -Scope Process -Force; & $p
+   [Net.ServicePointManager]::SecurityProtocol=3072; $p=Join-Path $env:SystemDrive ArcLogs\WindowsBuild\Prep-Windows.ps1; md (Split-Path $p) -Force|Out-Null; irm https://raw.githubusercontent.com/Arc-UK-Systems/windows-automations/main/windows-build/Prep-Windows.ps1 -OutFile $p; Set-ExecutionPolicy Bypass -Scope Process -Force; & $p
    ```
    Answer the target (1-3) and **G**, read the plan and go ahead. It then asks for the **standing admin's name and password** (unique to the customer and stored in IT Glue: LAPS rotates it after deployment, but you need it for console access until then), whether clones should **join a domain** (domain, OU and join account; the OU is checked against AD before it's baked in), a **computer-name prefix** (up to 8 characters; each clone gets a random 6-character suffix at its own first boot; or `?` for specific names, typed at each clone's console at its first boot), and 7-Zip/SumatraPDF. **Stage 1** installs/configures/writes the answer file, sets a temporary one-shot auto-logon, then reboots automatically. The VM **auto-logs-in** and **stage 2** resumes by itself (via a one-time elevated scheduled task): installs the Remote Desktop WebRTC redirector (W11/RDSH - it can't install until after the reboot), removes the built-in Administrator's profile and `defaultuser0`, re-sweeps appx, checks BitLocker, warns about any SentinelOne/Sophos/Datto RMM agent, shows the ticket notes, and **prompts yes/no before syspreping**. Each stage is logged to `C:\ArcLogs\WindowsBuild\`. If a step fails, the script stops, closes the log and shows the error; fix the cause and run it again (work already done is skipped). Optional steps such as the winget apps and the WebRTC redirector warn and carry on instead. If stage 2 doesn't start, run the saved script with `-Resume`.
 
@@ -83,7 +83,7 @@ For a template that has to be customised, tested and signed off before it's sysp
 3. **[S] sysprep prep** (`-Mode Sysprep`, or answer S): one stage, no reboot. Run the saved script on the customised VM:
 
    ```powershell
-   Set-ExecutionPolicy Bypass -Scope Process -Force; & "$env:SystemDrive\ArcLogs\WindowsBuild\Prep-Windows.ps1" -Target RDSH -Mode Sysprep
+   Set-ExecutionPolicy Bypass -Scope Process -Force; & (Join-Path $env:SystemDrive ArcLogs\WindowsBuild\Prep-Windows.ps1) -Target RDSH -Mode Sysprep
    ```
 
    After "Go ahead?", and before changing anything, it checks for a completed [B] run, domain membership, a pending reboot, SentinelOne, Sophos or the Datto RMM agent, and (RDSH) the RD Session Host role, and asks before carrying on if any is found. It lists user profiles left by UAT and offers to delete them. Then it asks for the admin account (Enter keeps the one [B] created) and its password again (it goes into the answer file) and the domain and naming questions, sweeps appx, decrypts BitLocker, writes the answer file and gives the usual sysprep prompt, with the ticket notes to copy first.
@@ -95,13 +95,13 @@ Clones from a [B] then [S] template behave exactly like gold-image clones.
 `-Target Existing` brings a machine that's **already in service** up to the same security baseline, without rebuilding it. It covers W11 (PCs and virtual desktops), RDSH and Server, and detects which. Check is read-only:
 
 ```powershell
-[Net.ServicePointManager]::SecurityProtocol='Tls12'; $p="$env:SystemDrive\ArcLogs\WindowsBuild\Prep-Windows.ps1"; md (Split-Path $p) -Force|Out-Null; irm https://raw.githubusercontent.com/Arc-UK-Systems/windows-automations/main/windows-build/Prep-Windows.ps1 -OutFile $p; Set-ExecutionPolicy Bypass -Scope Process -Force; & $p -Target Existing -Mode Check
+[Net.ServicePointManager]::SecurityProtocol=3072; $p=Join-Path $env:SystemDrive ArcLogs\WindowsBuild\Prep-Windows.ps1; md (Split-Path $p) -Force|Out-Null; irm https://raw.githubusercontent.com/Arc-UK-Systems/windows-automations/main/windows-build/Prep-Windows.ps1 -OutFile $p; Set-ExecutionPolicy Bypass -Scope Process -Force; & $p -Target Existing -Mode Check
 ```
 
 When the change is approved, run the saved copy with Apply:
 
 ```powershell
-Set-ExecutionPolicy Bypass -Scope Process -Force; & "$env:SystemDrive\ArcLogs\WindowsBuild\Prep-Windows.ps1" -Target Existing -Mode Apply
+Set-ExecutionPolicy Bypass -Scope Process -Force; & (Join-Path $env:SystemDrive ArcLogs\WindowsBuild\Prep-Windows.ps1) -Target Existing -Mode Apply
 ```
 
 It asks once for the live-safe items, once for the items that wait for a reboot, and once per risk group (firewall, UAC, NTLM, TLS, SMB signing, SMBv1, Remote Desktop security, lockout), with the risk stated. Every question defaults to No.
