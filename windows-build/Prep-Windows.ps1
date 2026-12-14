@@ -1165,45 +1165,61 @@ function Set-StaticIPv4 {
 }
 
 function Invoke-InPlaceRenameJoin {
-    # In-place stage 2: rename and/or join in one step (Add-Computer -NewName).
-    # Done at the END of stage 2 so a join can't break the stage hand-off.
-    # Returns $true when a reboot is needed. A failure warns and carries on.
+    # In-place stage 2: rename, then join under the new name. Done at the END of
+    # stage 2 so a join can't break the stage hand-off. Returns $true when a
+    # reboot is needed. A failure warns and carries on.
+    # The rename is done locally first and the join then uses -Options
+    # JoinWithNewName, so AD creates the account with the new name in one call.
+    # (Add-Computer -NewName joins under the old name, then renames the AD
+    # account straight away, which can fail with "The directory service is
+    # busy" while the new account is still being written.)
     param($State)
     $newName = $State.ComputerName
     if ($newName -and $newName -ieq $env:COMPUTERNAME) { $newName = $null }
-    if ($State.DomainName) {
-        Write-Host "== Joining $($State.DomainName)$(if ($newName) { " as $newName" }) ==" -ForegroundColor Cyan
-        $params = @{ DomainName = $State.DomainName; Credential = $State.Credential; Force = $true; ErrorAction = 'Stop' }
-        if ($newName)      { $params.NewName = $newName }
-        if ($State.OUPath) { $params.OUPath  = $State.OUPath }
-        for ($i = 1; $i -le 3; $i++) {
-            try {
-                Add-Computer @params
-                Write-Host "  joined $($State.DomainName)$(if ($newName) { " and renamed to $newName" }) - takes effect at the reboot." -ForegroundColor Green
-                Add-TicketNote "Joined domain $($State.DomainName)$(if ($State.OUPath) { " (OU: $($State.OUPath))" })$(if ($newName) { " and renamed to $newName" }) - takes effect at the reboot."
-                return $true
-            } catch {
-                if ($i -lt 3) {
-                    Microsoft.PowerShell.Utility\Write-Warning "  join attempt $i failed: $($_.Exception.Message.Trim()) - retrying in 15 seconds..."
-                    Start-Sleep -Seconds 15
-                } else {
-                    Write-Warning "  domain join FAILED: $($_.Exception.Message.Trim()) - the build is complete; join this machine to $($State.DomainName) by hand."
-                }
-            }
-        }
-    }
+    $renamed = $false
     if ($newName) {
         Write-Host "== Renaming this machine to $newName ==" -ForegroundColor Cyan
         try {
-            Rename-Computer -NewName $newName -Force -ErrorAction Stop
+            Rename-Computer -NewName $newName -Force -WarningAction SilentlyContinue -ErrorAction Stop
+            $renamed = $true
             Write-Host "  renamed to $newName - takes effect at the reboot." -ForegroundColor Green
             Add-TicketNote "Renamed to $newName - takes effect at the reboot."
-            return $true
         } catch {
             Write-Warning "  rename FAILED: $($_.Exception.Message.Trim()) - rename it by hand."
         }
     }
-    return $false
+    if ($State.DomainName) {
+        Write-Host "== Joining $($State.DomainName)$(if ($renamed) { " as $newName" }) ==" -ForegroundColor Cyan
+        $params = @{ DomainName = $State.DomainName; Credential = $State.Credential; Force = $true; WarningAction = 'SilentlyContinue'; ErrorAction = 'Stop' }
+        if ($renamed)      { $params.Options = 'JoinWithNewName' }
+        if ($State.OUPath) { $params.OUPath  = $State.OUPath }
+        for ($i = 1; $i -le 3; $i++) {
+            try {
+                Add-Computer @params
+                Write-Host "  joined $($State.DomainName)$(if ($renamed) { " as $newName" }) - takes effect at the reboot." -ForegroundColor Green
+                Add-TicketNote "Joined domain $($State.DomainName)$(if ($State.OUPath) { " (OU: $($State.OUPath))" })$(if ($renamed) { " as $newName" }) - takes effect at the reboot."
+                return $true
+            } catch {
+                $msg = $_.Exception.Message.Trim()
+                $cs = Get-CimInstance Win32_ComputerSystem -ErrorAction SilentlyContinue
+                if ($cs -and $cs.PartOfDomain -and $cs.Domain -ieq $State.DomainName) {
+                    # The join went through even though the call reported an error.
+                    Microsoft.PowerShell.Utility\Write-Warning "  join attempt $i reported: $msg"
+                    Write-Host "  this machine is joined to $($State.DomainName) - takes effect at the reboot. Check its name in AD after the reboot." -ForegroundColor Yellow
+                    Add-TicketNote "Joined domain $($State.DomainName), but the join reported: $msg - check the computer name in AD after the reboot."
+                    return $true
+                }
+                Add-TicketNote "WARNING: join attempt $i failed: $msg"
+                if ($i -lt 3) {
+                    Microsoft.PowerShell.Utility\Write-Warning "  join attempt $i failed: $msg - retrying in 15 seconds..."
+                    Start-Sleep -Seconds 15
+                } else {
+                    Write-Warning "  domain join FAILED: $msg - the build is complete; join this machine to $($State.DomainName) by hand."
+                }
+            }
+        }
+    }
+    return $renamed
 }
 
 function Install-WebRtcRedirector {
@@ -2440,8 +2456,11 @@ if ($JoinDomain -or $NamePrefix -or $AskCloneName) {
     if ($JoinDomain) {
         $scriptLines.Add("    `$sec    = ConvertTo-SecureString $(ConvertTo-PSStringLiteral $DomainJoinPasswordPlain) -AsPlainText -Force")
         $scriptLines.Add("    `$cred   = New-Object System.Management.Automation.PSCredential($(ConvertTo-PSStringLiteral $DomainJoinUser), `$sec)")
-        $scriptLines.Add("    `$params = @{ DomainName = $(ConvertTo-PSStringLiteral $DomainName); Credential = `$cred; Force = `$true }")
-        $scriptLines.Add('    if ($newName) { $params.NewName = $newName }')
+        $scriptLines.Add("    `$params = @{ DomainName = $(ConvertTo-PSStringLiteral $DomainName); Credential = `$cred; Force = `$true; WarningAction = 'SilentlyContinue' }")
+        # Rename locally first, then join with JoinWithNewName: AD gets the new
+        # name in one call. Add-Computer -NewName joins, then renames the AD
+        # account at once, which can fail with 'The directory service is busy'.
+        $scriptLines.Add('    if ($newName) { Rename-Computer -NewName $newName -Force -WarningAction SilentlyContinue -ErrorAction Stop; $params.Options = ''JoinWithNewName'' }')
         if ($DomainOU) { $scriptLines.Add("    `$params.OUPath = $(ConvertTo-PSStringLiteral $DomainOU)") }
         $scriptLines.Add('    $domain = $params.DomainName')
         $scriptLines.Add('    $dcFound = $false')
@@ -2454,7 +2473,13 @@ if ($JoinDomain -or $NamePrefix -or $AskCloneName) {
         $scriptLines.Add('    if (-not $dcFound) { throw "No domain controller for $domain locatable after ~5 min - DNS/network not ready at first boot." }')
         $scriptLines.Add('    for ($j = 1; $j -le 5; $j++) {')
         $scriptLines.Add('        try { Add-Computer @params -ErrorAction Stop; $needReboot = $true; break }')
-        $scriptLines.Add('        catch { if ($j -eq 5) { throw }; "$(Get-Date -Format o) join attempt $j failed: $($_.Exception.Message) - retrying..." | Out-File C:\Windows\Temp\ArcDomainJoin.log -Append; Start-Sleep -Seconds 15 }')
+        $scriptLines.Add('        catch {')
+        $scriptLines.Add('            "$(Get-Date -Format o) join attempt $j reported: $($_.Exception.Message)" | Out-File C:\Windows\Temp\ArcDomainJoin.log -Append')
+        $scriptLines.Add('            $cs = Get-CimInstance Win32_ComputerSystem -ErrorAction SilentlyContinue')
+        $scriptLines.Add('            if ($cs -and $cs.PartOfDomain -and $cs.Domain -ieq $domain) { "$(Get-Date -Format o) joined to $domain anyway - check the name in AD after the reboot." | Out-File C:\Windows\Temp\ArcDomainJoin.log -Append; $needReboot = $true; break }')
+        $scriptLines.Add('            if ($j -eq 5) { throw }')
+        $scriptLines.Add('            Start-Sleep -Seconds 15')
+        $scriptLines.Add('        }')
         $scriptLines.Add('    }')
     } else {
         $scriptLines.Add('    if ($newName) { Rename-Computer -NewName $newName -Force -ErrorAction Stop; $needReboot = $true }')

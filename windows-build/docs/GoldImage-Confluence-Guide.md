@@ -238,7 +238,7 @@ After the reboot the machine signs in by itself and stage 2:
 
 → sets the static IP, if you gave one, on the adapter you chose (found by its MAC address). If Windows refuses the settings, it puts the adapter back on DHCP and warns; if the gateway doesn't answer ping, it warns and carries on;
 
-→ renames the machine and joins the domain in one step, making up to 3 join attempts. If the join fails, it warns, renames the machine anyway and leaves the join for you to do by hand;
+→ renames the machine, then joins the domain under its new name, making up to 3 join attempts. If the join fails, it warns, keeps the new name and leaves the join for you to do by hand;
 
 → deletes the saved settings file;
 
@@ -519,6 +519,7 @@ When you move to a new Windows build, check the answer file with Windows System 
 | A clone sits at the sign-in screen without renaming | No standing admin was set up, so there's no automatic sign-in. Sign in once and the rename runs |
 | A clone didn't join the domain | Read `ArcDomainJoin.log`: the FAILED line gives the reason. Join it by hand |
 | In place: "domain join FAILED" in stage 2 | The domain couldn't be reached or the join account was refused. The machine was still renamed. Reboot, then join it by hand |
+| Joined to the domain but still has its WIN- name, and the ticket notes say "rename FAILED ... user name or password is incorrect" | Built with 2.0 or 2.0.1, which joined first and renamed afterwards; the rename hit "The directory service is busy". Rename it against the domain: `Rename-Computer -NewName <name> -DomainCredential <domain>\<join account> -Restart` |
 | In place: stage 2 doesn't start | Run the saved script with `-Resume` |
 | Sysprep prep stops at "Continue anyway?" | One of its checks found a problem: see "What sysprep prep checks first". Fix it and run sysprep prep again |
 | "Profile ... is in use - not deleted" | That user is still signed in. Sign them out, delete the profile in System Properties, User Profiles, then sysprep |
