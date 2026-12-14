@@ -75,15 +75,27 @@ param(
     [pscredential]$ServicePrincipalCredential
 )
 
-$ScriptVersion = '0.3.2-dev'
+$ScriptVersion = '0.3.3-dev'
 
 $LogRoot = "$env:SystemDrive\ArcLogs\AvdHybrid"
 New-Item -ItemType Directory -Path $LogRoot -Force | Out-Null
 Start-Transcript -Path (Join-Path $LogRoot "Install-$(Get-Date -Format 'yyyyMMdd-HHmmss').log") | Out-Null
 # Close the transcript on any unhandled error, then let the error stop the script.
-trap { try { Stop-Transcript | Out-Null } catch { }; break }
+# The version goes on the failure line too, so a pasted error says which build ran.
+trap {
+    Write-Host "`nInstall-AvdHybridSessionHost v$ScriptVersion stopped. Log: $LogRoot" -ForegroundColor Red
+    try { Stop-Transcript | Out-Null } catch { }
+    break
+}
 
-Write-Host "Install-AvdHybridSessionHost v$ScriptVersion on $env:COMPUTERNAME"
+# Version banner, and in the window title so it stays visible while the run scrolls.
+$Banner = "Install-AvdHybridSessionHost v$ScriptVersion"
+try { $Host.UI.RawUI.WindowTitle = "$Banner - $env:COMPUTERNAME" } catch { }
+Write-Host ""
+Write-Host ("=" * 60) -ForegroundColor Cyan
+Write-Host "  $Banner" -ForegroundColor Cyan
+Write-Host "  Machine: $env:COMPUTERNAME    Started: $(Get-Date -Format 'yyyy-MM-dd HH:mm')" -ForegroundColor Cyan
+Write-Host ("=" * 60) -ForegroundColor Cyan
 
 # ---------------------------------------------------------------------------
 # Settings, part 1 (before sign-in): collected once, kept on the machine.
@@ -746,7 +758,7 @@ if ($ext.ProvisioningState -ne 'Succeeded') {
     throw "Extension state: $($ext.ProvisioningState). Status: $($ext.InstanceViewStatusMessage). Logs: C:\ProgramData\GuestConfig\extension_logs\$ExtName"
 }
 
-Write-Step "Done"
+Write-Step "Done - $Banner"
 Write-Host "    $ArcMachine onboarded to Arc in $ArcRG ($ArcRegion) and registered to $HostPoolName"
 Write-Host "    Log: $LogRoot"
 Stop-Transcript | Out-Null

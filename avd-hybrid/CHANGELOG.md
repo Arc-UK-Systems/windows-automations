@@ -4,6 +4,9 @@ All notable changes to `Install-AvdHybridSessionHost.ps1`.
 
 ## [Unreleased]
 
+### Changed
+- **The version is easier to see** (`0.3.3-dev`). The run starts with a banner (script name and version, machine, start time), the console window title shows the version and machine, the closing "Done" line repeats the version, and a run that stops on an error prints the version and log folder in red before the error, so a pasted failure says which build ran.
+
 ### Fixed
 - **Less noise on a first run** (`0.3.2-dev`), from the first real run. The Az modules are all installed before any is imported: importing Az.Accounts first made each later install, which pulls Az.Accounts in as a dependency, warn that Az.Accounts "is currently in use". `Update-AzConfig`'s "You may need to log in again" warnings are hidden; they don't apply to a fresh sign-in. Az.Accounts' own subscription selection at sign-in ("Retrieving subscriptions for the selection...") is now actually turned off: the check for `-LoginExperienceV2` used `Get-Command`, which doesn't see `Update-AzConfig`'s dynamic parameters, so the setting was never applied.
 - **The one-liner has no quote marks** (`0.3.1-dev`). Pasted into a VM console that types the text (Hyper-V's Type clipboard text), `"` became `~`, so `$p` was never set and the line failed with `The term '~$env:SystemDrive\...' is not recognized`. The line now builds the path with `Join-Path` and sets TLS 1.2 with `SecurityProtocol=3072`, the same as the windows-build one-liners since v2.0.1. README and script header updated.
