@@ -102,10 +102,30 @@ Add the answers to the end of the one-liner to skip the questions, for example `
 
 ## Running it
 
-Open PowerShell as Administrator on the machine and paste this as a single line. It saves the script next to the logs and runs it. The same line works for every build and for an existing machine.
+Open PowerShell as Administrator on the machine and paste the line for what you're working on, as a single line. It saves the script next to the logs and runs it. The `-Target` at the end answers the first question, so the script then asks only how the machine is used; leave it off to choose from the menu.
+
+### Windows 11
 
 ```
-[Net.ServicePointManager]::SecurityProtocol=3072; $p=Join-Path $env:SystemDrive ArcLogs\WindowsBuild\Prep-Windows.ps1; md (Split-Path $p) -Force|Out-Null; irm https://raw.githubusercontent.com/Arc-UK-Systems/windows-automations/main/windows-build/Prep-Windows.ps1 -OutFile $p; Set-ExecutionPolicy Bypass -Scope Process -Force; & $p
+[Net.ServicePointManager]::SecurityProtocol=3072; $p=Join-Path $env:SystemDrive ArcLogs\WindowsBuild\Prep-Windows.ps1; md (Split-Path $p) -Force|Out-Null; irm https://raw.githubusercontent.com/Arc-UK-Systems/windows-automations/main/windows-build/Prep-Windows.ps1 -OutFile $p; Set-ExecutionPolicy Bypass -Scope Process -Force; & $p -Target W11
+```
+
+### Windows Server 2025 RD Session Host
+
+```
+[Net.ServicePointManager]::SecurityProtocol=3072; $p=Join-Path $env:SystemDrive ArcLogs\WindowsBuild\Prep-Windows.ps1; md (Split-Path $p) -Force|Out-Null; irm https://raw.githubusercontent.com/Arc-UK-Systems/windows-automations/main/windows-build/Prep-Windows.ps1 -OutFile $p; Set-ExecutionPolicy Bypass -Scope Process -Force; & $p -Target RDSH
+```
+
+### Windows Server 2025
+
+```
+[Net.ServicePointManager]::SecurityProtocol=3072; $p=Join-Path $env:SystemDrive ArcLogs\WindowsBuild\Prep-Windows.ps1; md (Split-Path $p) -Force|Out-Null; irm https://raw.githubusercontent.com/Arc-UK-Systems/windows-automations/main/windows-build/Prep-Windows.ps1 -OutFile $p; Set-ExecutionPolicy Bypass -Scope Process -Force; & $p -Target Server
+```
+
+### Machine already in service
+
+```
+[Net.ServicePointManager]::SecurityProtocol=3072; $p=Join-Path $env:SystemDrive ArcLogs\WindowsBuild\Prep-Windows.ps1; md (Split-Path $p) -Force|Out-Null; irm https://raw.githubusercontent.com/Arc-UK-Systems/windows-automations/main/windows-build/Prep-Windows.ps1 -OutFile $p; Set-ExecutionPolicy Bypass -Scope Process -Force; & $p -Target Existing
 ```
 
 To run the saved copy again, for example for sysprep prep or Apply:
@@ -218,7 +238,7 @@ After the reboot the machine signs in by itself and stage 2:
 
 → sets the static IP, if you gave one, on the adapter you chose (found by its MAC address). If Windows refuses the settings, it puts the adapter back on DHCP and warns; if the gateway doesn't answer ping, it warns and carries on;
 
-→ renames the machine and joins the domain in one step, making up to 3 join attempts. If the join fails, it warns, renames the machine anyway and leaves the join for you to do by hand;
+→ renames the machine, then joins the domain under its new name, making up to 3 join attempts. If the join fails, it warns, keeps the new name and leaves the join for you to do by hand;
 
 → deletes the saved settings file;
 
@@ -499,6 +519,7 @@ When you move to a new Windows build, check the answer file with Windows System 
 | A clone sits at the sign-in screen without renaming | No standing admin was set up, so there's no automatic sign-in. Sign in once and the rename runs |
 | A clone didn't join the domain | Read `ArcDomainJoin.log`: the FAILED line gives the reason. Join it by hand |
 | In place: "domain join FAILED" in stage 2 | The domain couldn't be reached or the join account was refused. The machine was still renamed. Reboot, then join it by hand |
+| Joined to the domain but still has its WIN- name, and the ticket notes say "rename FAILED ... user name or password is incorrect" | Built with 2.0 or 2.0.1, which joined first and renamed afterwards; the rename hit "The directory service is busy". Rename it against the domain: `Rename-Computer -NewName <name> -DomainCredential <domain>\<join account> -Restart` |
 | In place: stage 2 doesn't start | Run the saved script with `-Resume` |
 | Sysprep prep stops at "Continue anyway?" | One of its checks found a problem: see "What sysprep prep checks first". Fix it and run sysprep prep again |
 | "Profile ... is in use - not deleted" | That user is still signed in. Sign them out, delete the profile in System Properties, User Profiles, then sysprep |
@@ -556,7 +577,7 @@ The four scripts are one, `Prep-Windows.ps1`, with the same build and baseline. 
 
 | Item | Location |
 |---|---|
-| Script | [windows-build on GitHub](https://github.com/Arc-UK-Systems/windows-automations/tree/main/windows-build), in the Arc-UK-Systems/windows-automations repository: `Prep-Windows.ps1` from 2.0, main branch once released |
+| Script | [windows-build on GitHub](https://github.com/Arc-UK-Systems/windows-automations/tree/main/windows-build), in the Arc-UK-Systems/windows-automations repository, main branch: `Prep-Windows.ps1` |
 | Change history | [CHANGELOG.md](https://github.com/Arc-UK-Systems/windows-automations/blob/main/windows-build/CHANGELOG.md) |
 | Branching, release process and WSIM steps | [README.md](https://github.com/Arc-UK-Systems/windows-automations/blob/main/windows-build/README.md) |
 | This guide's source | [docs/GoldImage-Confluence-Guide.md](https://github.com/Arc-UK-Systems/windows-automations/blob/main/windows-build/docs/GoldImage-Confluence-Guide.md) |
