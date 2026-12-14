@@ -6,6 +6,11 @@ All notable changes to `Prep-Windows.ps1` (from v2.0) and, before it, `Prep-W11.
 
 _Work in progress on the `develop` branch. `$ScriptVersion` is `2.1.0-dev` here; the download one-liners point at `/develop/`. On the next release cut these revert to `/main/` and `$ScriptVersion` drops the `-dev` suffix._
 
+## [v2.0.1] - 2026-12-14
+
+### Fixed
+- **One-liners and printed commands have no quote marks.** A VM console that types pasted text (Hyper-V's Type clipboard text) turned `'` and `"` into `#` and `~`, so the one-liner stopped at a `>>` prompt. The download line now uses `SecurityProtocol=3072` and `Join-Path`, the re-run line `& (Join-Path ...)`, and the commands the script prints for `-Resume` and sysprep prep drop their quotes. README, engineer guide and Confluence updated, with a troubleshooting row for `>>`.
+
 ## [v2.0] - 2026-12-13
 
 ### Added

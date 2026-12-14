@@ -107,32 +107,34 @@ Open PowerShell as Administrator on the machine and paste the line for what you'
 ### Windows 11
 
 ```
-[Net.ServicePointManager]::SecurityProtocol='Tls12'; $p="$env:SystemDrive\ArcLogs\WindowsBuild\Prep-Windows.ps1"; md (Split-Path $p) -Force|Out-Null; irm https://raw.githubusercontent.com/Arc-UK-Systems/windows-automations/develop/windows-build/Prep-Windows.ps1 -OutFile $p; Set-ExecutionPolicy Bypass -Scope Process -Force; & $p -Target W11
+[Net.ServicePointManager]::SecurityProtocol=3072; $p=Join-Path $env:SystemDrive ArcLogs\WindowsBuild\Prep-Windows.ps1; md (Split-Path $p) -Force|Out-Null; irm https://raw.githubusercontent.com/Arc-UK-Systems/windows-automations/develop/windows-build/Prep-Windows.ps1 -OutFile $p; Set-ExecutionPolicy Bypass -Scope Process -Force; & $p -Target W11
 ```
 
 ### Windows Server 2025 RD Session Host
 
 ```
-[Net.ServicePointManager]::SecurityProtocol='Tls12'; $p="$env:SystemDrive\ArcLogs\WindowsBuild\Prep-Windows.ps1"; md (Split-Path $p) -Force|Out-Null; irm https://raw.githubusercontent.com/Arc-UK-Systems/windows-automations/develop/windows-build/Prep-Windows.ps1 -OutFile $p; Set-ExecutionPolicy Bypass -Scope Process -Force; & $p -Target RDSH
+[Net.ServicePointManager]::SecurityProtocol=3072; $p=Join-Path $env:SystemDrive ArcLogs\WindowsBuild\Prep-Windows.ps1; md (Split-Path $p) -Force|Out-Null; irm https://raw.githubusercontent.com/Arc-UK-Systems/windows-automations/develop/windows-build/Prep-Windows.ps1 -OutFile $p; Set-ExecutionPolicy Bypass -Scope Process -Force; & $p -Target RDSH
 ```
 
 ### Windows Server 2025
 
 ```
-[Net.ServicePointManager]::SecurityProtocol='Tls12'; $p="$env:SystemDrive\ArcLogs\WindowsBuild\Prep-Windows.ps1"; md (Split-Path $p) -Force|Out-Null; irm https://raw.githubusercontent.com/Arc-UK-Systems/windows-automations/develop/windows-build/Prep-Windows.ps1 -OutFile $p; Set-ExecutionPolicy Bypass -Scope Process -Force; & $p -Target Server
+[Net.ServicePointManager]::SecurityProtocol=3072; $p=Join-Path $env:SystemDrive ArcLogs\WindowsBuild\Prep-Windows.ps1; md (Split-Path $p) -Force|Out-Null; irm https://raw.githubusercontent.com/Arc-UK-Systems/windows-automations/develop/windows-build/Prep-Windows.ps1 -OutFile $p; Set-ExecutionPolicy Bypass -Scope Process -Force; & $p -Target Server
 ```
 
 ### Machine already in service
 
 ```
-[Net.ServicePointManager]::SecurityProtocol='Tls12'; $p="$env:SystemDrive\ArcLogs\WindowsBuild\Prep-Windows.ps1"; md (Split-Path $p) -Force|Out-Null; irm https://raw.githubusercontent.com/Arc-UK-Systems/windows-automations/develop/windows-build/Prep-Windows.ps1 -OutFile $p; Set-ExecutionPolicy Bypass -Scope Process -Force; & $p -Target Existing
+[Net.ServicePointManager]::SecurityProtocol=3072; $p=Join-Path $env:SystemDrive ArcLogs\WindowsBuild\Prep-Windows.ps1; md (Split-Path $p) -Force|Out-Null; irm https://raw.githubusercontent.com/Arc-UK-Systems/windows-automations/develop/windows-build/Prep-Windows.ps1 -OutFile $p; Set-ExecutionPolicy Bypass -Scope Process -Force; & $p -Target Existing
 ```
 
 To run the saved copy again, for example for sysprep prep or Apply:
 
 ```
-Set-ExecutionPolicy Bypass -Scope Process -Force; & "$env:SystemDrive\ArcLogs\WindowsBuild\Prep-Windows.ps1"
+Set-ExecutionPolicy Bypass -Scope Process -Force; & (Join-Path $env:SystemDrive ArcLogs\WindowsBuild\Prep-Windows.ps1)
 ```
+
+The commands have no quote marks on purpose. A VM console that types pasted text, such as Hyper-V's Type clipboard text, can turn quote marks into `#` and `~`, and PowerShell then waits at a `>>` prompt. If you see `>>`, press Ctrl+C and paste the line from this page again.
 
 Use this download-then-run form, not `irm | iex`. The automatic reboot needs a script file on disk to resume from; a piped run warns that it can't resume, and you then reboot by hand and run the saved script with `-Resume`.
 
@@ -187,7 +189,7 @@ C:\Windows\System32\Sysprep\sysprep.exe /oobe /generalize /shutdown /unattend:C:
 If stage 2 hasn't started within two minutes of the automatic sign-in, run it by hand. Stage 1 prints the exact command; it takes the target and mode from the saved build state:
 
 ```
-& 'C:\ArcLogs\WindowsBuild\Prep-Windows.ps1' -Resume
+& C:\ArcLogs\WindowsBuild\Prep-Windows.ps1 -Resume
 ```
 
 ## Deploying one machine in place
@@ -290,7 +292,7 @@ Tested on a Hyper-V lab VM for RDSH (base install, then sysprep prep with a pend
 → **S, sysprep prep.** On the customised VM, run the saved script and answer S, or add the answers, changing the target to yours:
 
 ```
-Set-ExecutionPolicy Bypass -Scope Process -Force; & "$env:SystemDrive\ArcLogs\WindowsBuild\Prep-Windows.ps1" -Target RDSH -Mode Sysprep
+Set-ExecutionPolicy Bypass -Scope Process -Force; & (Join-Path $env:SystemDrive ArcLogs\WindowsBuild\Prep-Windows.ps1) -Target RDSH -Mode Sysprep
 ```
 
 It runs in one go, with no reboot. It asks for the standing admin account again (Enter keeps the one the base install created) and its password, because it goes into the answer file, then the domain and naming questions. It removes per-user apps, decrypts C:, writes the answer file and gives the same sysprep prompt as stage 2.
@@ -332,7 +334,7 @@ Target 4, existing machine, brings a machine that's already in service up to the
 Open PowerShell as Administrator on the machine, paste the one-liner from "Running it" and answer 4, then C. Or add the answers to the end of the line to run the read-only check straight away:
 
 ```
-[Net.ServicePointManager]::SecurityProtocol='Tls12'; $p="$env:SystemDrive\ArcLogs\WindowsBuild\Prep-Windows.ps1"; md (Split-Path $p) -Force|Out-Null; irm https://raw.githubusercontent.com/Arc-UK-Systems/windows-automations/develop/windows-build/Prep-Windows.ps1 -OutFile $p; Set-ExecutionPolicy Bypass -Scope Process -Force; & $p -Target Existing -Mode Check
+[Net.ServicePointManager]::SecurityProtocol=3072; $p=Join-Path $env:SystemDrive ArcLogs\WindowsBuild\Prep-Windows.ps1; md (Split-Path $p) -Force|Out-Null; irm https://raw.githubusercontent.com/Arc-UK-Systems/windows-automations/develop/windows-build/Prep-Windows.ps1 -OutFile $p; Set-ExecutionPolicy Bypass -Scope Process -Force; & $p -Target Existing -Mode Check
 ```
 
 Check lists every setting that differs from the standard, with its current and wanted value, and when it takes effect:
@@ -346,7 +348,7 @@ Check lists every setting that differs from the standard, with its current and w
 When the change is approved, run the saved script with Apply. On a server, use the console if you can, in case the firewall item cuts off something unexpected:
 
 ```
-Set-ExecutionPolicy Bypass -Scope Process -Force; & "$env:SystemDrive\ArcLogs\WindowsBuild\Prep-Windows.ps1" -Target Existing -Mode Apply
+Set-ExecutionPolicy Bypass -Scope Process -Force; & (Join-Path $env:SystemDrive ArcLogs\WindowsBuild\Prep-Windows.ps1) -Target Existing -Mode Apply
 ```
 
 Apply asks once for the Now items, once for the At reboot items, then about each risk on its own. Every question defaults to no.
@@ -501,6 +503,7 @@ When you move to a new Windows build, check the answer file with Windows System 
 | Symptom | Cause and fix |
 |---|---|
 | An error about `#Requires` and running as Administrator | PowerShell isn't elevated. Open it with Run as Administrator and run the command again |
+| PowerShell shows `>>` after you paste the one-liner, with `#` or `~` in the line | The console changed quote marks while typing it, from an old copy of the one-liner. Press Ctrl+C and paste the line from "Running it", which has no quote marks |
 | "No script file on disk ... cannot auto-resume" | The script was piped instead of downloaded. Reboot, then run the command the script printed (`-Resume -Target <target> -Mode <mode>`), and use the one-line command next time |
 | Stage 2 doesn't start after the reboot | Run the saved script with `-Resume` (see "Stage 2") |
 | "... is the built-in Administrator renamed" | The name you gave is the built-in Administrator's, renamed. The account step was skipped: run again with another name, or rename the built-in account back to Administrator |
