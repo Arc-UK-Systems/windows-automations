@@ -11,20 +11,21 @@ Version: see `$ScriptVersion` in the script and [CHANGELOG.md](CHANGELOG.md).
 
 Run elevated on the target machine.
 
-Run the one-liner below and answer the prompts. The script asks only for what it
-doesn't already know, then shows every value and lets you change any of them
-before Azure is touched.
+Run the one-liner below and answer the prompts. On a hybrid-joined machine the
+tenant is already filled in: press Enter, sign in with the device code, then
+pick the subscription, host pool and Arc resource group from lists. The script
+then shows every value and lets you change any of them before Azure is changed.
 
 ### Settings
 
 | Value | Required | Notes |
 |---|---|---|
-| `TenantId` | Yes | Entra tenant ID (GUID) |
-| `SubscriptionId` | Yes | Subscription holding the Arc machines and the host pool (GUID) |
-| `ArcRG` | Yes | Resource group for the Arc machine resources |
-| `ArcRegion` | Yes | e.g. `uksouth`; must be a region where the extension is published |
-| `HostPoolRG` | Yes | Defaults to `ArcRG` when prompted |
-| `HostPoolName` | Yes | |
+| `TenantId` | Yes | Entra tenant ID (GUID). Read from the machine's Entra/hybrid join if not known; confirmed before sign-in |
+| `SubscriptionId` | Yes | Picked from the subscriptions the account can see (taken automatically if there is only one) |
+| `HostPoolName` | Yes | Picked from the subscription's host pools, which also sets `HostPoolRG`. A machine registered to a pool before has that pool pre-selected |
+| `HostPoolRG` | Yes | Comes with the host pool |
+| `ArcRG` | Yes | Resource group for the Arc machine resources. Picked from a list; defaults to the host pool's |
+| `ArcRegion` | Yes | e.g. `uksouth`; defaults to the Arc resource group's location. Must be a region where the extension is published |
 | `ProxyUrl` | No | Proxy for the Connected Machine agent |
 | `ArcMachine` | No | Parameter only; defaults to the computer name |
 | `-UseServicePrincipal` | No | Parameter only, for unattended runs. The app ID is saved; the client secret is asked for every time and never saved |
@@ -37,7 +38,15 @@ Where each value comes from, highest first:
 3. The saved machine file, `C:\ArcLogs\AvdHybrid\avd-hybrid.config.json`.
 4. The Arc agent, if the machine is already connected (tenant, subscription,
    resource group, region).
-5. A prompt.
+5. The machine's Entra or hybrid join (`dsregcmd /status`): the tenant only.
+   Nothing on a hybrid-joined machine records the subscription, resource groups,
+   region or host pool.
+6. After sign-in, a pick list built from Azure (region: a prompt with the
+   resource group's location as the default).
+
+After sign-in every known value is checked against Azure. If one is wrong (a
+subscription the account can't see, a host pool or resource group that no longer
+exists), an attended run warns and offers the list; an unattended run stops.
 
 Whatever is used is saved to the machine file, so a rerun only needs Enter to
 confirm. With the one-liner, files 2 and 3 are the same file. The folder is
@@ -46,8 +55,8 @@ IDs and resource names, which aren't secrets but aren't for ordinary users.
 Real config files are git-ignored and never committed: this repository is public.
 
 A run with no one at the console (SYSTEM, RMM, `powershell -NonInteractive`)
-never prompts. It uses parameters and saved values, and stops if any required
-value is missing.
+never prompts and never guesses. It uses parameters, saved values, the Arc agent
+and the Entra join, and stops before sign-in if any required value is missing.
 
 ### Running it
 
@@ -77,7 +86,8 @@ registration token is never printed.
 ## What it does
 
 1. Installs the Az modules it needs (and TLS 1.2 / the NuGet provider on Windows PowerShell 5.1).
-2. Signs in to Azure (device code, or service principal).
+2. Signs in to Azure (device code, or service principal), checks the settings
+   against Azure, offers pick lists for anything missing, and saves them.
 3. Registers the resource providers.
 4. Installs the Connected Machine agent if missing.
 5. Connects the machine to Arc. If it is already connected, checks that the

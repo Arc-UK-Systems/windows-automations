@@ -5,7 +5,8 @@
 
 .DESCRIPTION
     1. Installs required Az modules
-    2. Authenticates to Azure (device code by default - WAM-safe)
+    2. Authenticates to Azure (device code by default - WAM-safe), then checks the
+       settings against Azure and offers pick lists for anything missing
     3. Registers required resource providers
     4. Installs the Azure Connected Machine agent if not present
     5. Connects the machine to Azure Arc using the existing ARM token
@@ -19,10 +20,13 @@
     Must be run elevated on the target machine.
     Uses the GA extension type, no preview/test overrides.
     Environment values come from parameters, avd-hybrid.config.json (git-ignored),
-    the Arc agent if already connected, or prompts. They are saved per machine in
-    C:\ArcLogs\AvdHybrid\avd-hybrid.config.json (Administrators/SYSTEM only) and
-    shown for confirmation on the next run. The client secret is never saved.
-    Unattended runs (SYSTEM, -NonInteractive) never prompt.
+    the Arc agent if already connected, the machine's Entra/hybrid join (tenant
+    only), or - after sign-in - pick lists of the subscriptions, host pools and
+    resource groups the account can see. Known values are checked against Azure.
+    They are saved per machine in C:\ArcLogs\AvdHybrid\avd-hybrid.config.json
+    (Administrators/SYSTEM only) and shown for confirmation on the next run. The
+    client secret is never saved. Unattended runs (SYSTEM, -NonInteractive) never
+    prompt: every value must already be known, and one Azure doesn't have stops the run.
     Full run is logged to C:\ArcLogs\AvdHybrid\ (transcript, timestamped per run).
     The registration token is never printed.
 
@@ -69,7 +73,7 @@ param(
     [pscredential]$ServicePrincipalCredential
 )
 
-$ScriptVersion = '0.2.0-dev'
+$ScriptVersion = '0.3.0-dev'
 
 $LogRoot = "$env:SystemDrive\ArcLogs\AvdHybrid"
 New-Item -ItemType Directory -Path $LogRoot -Force | Out-Null
@@ -80,9 +84,10 @@ trap { try { Stop-Transcript | Out-Null } catch { }; break }
 Write-Host "Install-AvdHybridSessionHost v$ScriptVersion on $env:COMPUTERNAME"
 
 # ---------------------------------------------------------------------------
-# Settings: collected once, kept on the machine for later runs.
+# Settings, part 1 (before sign-in): collected once, kept on the machine.
 # Precedence (highest first): parameters, the -ConfigPath file, the saved
-# machine file, the Arc agent's current connection, then a prompt.
+# machine file, the Arc agent's current connection, the machine's Entra join
+# (tenant only), then - after sign-in - pick lists built from Azure.
 # ---------------------------------------------------------------------------
 $AzcmAgent   = Join-Path $env:ProgramW6432 "AzureConnectedMachineAgent\azcmagent.exe"
 $SavedConfig = Join-Path $LogRoot 'avd-hybrid.config.json'
@@ -95,7 +100,7 @@ $Labels = @{
     TenantId              = 'Entra tenant ID (GUID)'
     SubscriptionId        = 'Subscription ID (GUID)'
     ArcRG                 = 'Resource group for the Arc machine'
-    ArcRegion             = 'Azure region, e.g. uksouth'
+    ArcRegion             = 'Azure region for the Arc machine, e.g. uksouth'
     HostPoolRG            = 'Resource group of the host pool'
     HostPoolName          = 'Host pool name'
     ProxyUrl              = 'Proxy URL for the Arc agent (Enter keeps it, - clears it)'
@@ -140,6 +145,32 @@ function Read-SettingValue {
     }
 }
 
+# Numbered pick list. Items are @{ Value; Label }. Enter takes the default (marked *);
+# the value itself can also be typed. A single item is taken without asking.
+function Select-SettingItem {
+    param([string]$Title, [object[]]$Items, [string]$Default)
+    if ($Items.Count -eq 1) {
+        Write-Host "    $Title`: $($Items[0].Label) (the only one)"
+        return $Items[0].Value
+    }
+    Write-Host "    $Title`:"
+    for ($i = 0; $i -lt $Items.Count; $i++) {
+        $mark = if ($Default -and $Items[$i].Value -eq $Default) { '*' } else { ' ' }
+        Write-Host ("     {0}{1,3}. {2}" -f $mark, ($i + 1), $Items[$i].Label)
+    }
+    $hasDefault = $Default -and ($Items | Where-Object { $_.Value -eq $Default })
+    while ($true) {
+        $prompt = if ($hasDefault) { "    Number (Enter for *)" } else { "    Number" }
+        $answer = (Read-Host $prompt).Trim()
+        if (-not $answer -and $hasDefault) { return ($Items | Where-Object { $_.Value -eq $Default } | Select-Object -First 1).Value }
+        $n = $answer -as [int]
+        if ($n -ge 1 -and $n -le $Items.Count) { return $Items[$n - 1].Value }
+        $byValue = $Items | Where-Object { $_.Value -eq $answer } | Select-Object -First 1
+        if ($byValue) { return $byValue.Value }
+        Write-Host "      Pick a number from the list." -ForegroundColor Yellow
+    }
+}
+
 # Fill a key only if it was not passed as a parameter and is still empty.
 function Set-SettingIfEmpty {
     param([string]$Key, $Value, [string]$From)
@@ -148,6 +179,26 @@ function Set-SettingIfEmpty {
         Set-Variable -Name $Key -Value "$Value" -Scope Script
         $script:Source[$Key] = $From
     }
+}
+
+# Set a key from a prompt or pick list and record where it came from.
+function Set-Setting {
+    param([string]$Key, $Value, [string]$From = 'entered')
+    Set-Variable -Name $Key -Value "$Value" -Scope Script
+    $script:Source[$Key] = $From
+}
+
+# Tenant of the machine's Entra join (hybrid or full), from dsregcmd. $null if not joined.
+function Get-EntraJoinTenantId {
+    $prev = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+    try   { $out = @(& dsregcmd.exe /status 2>$null) }
+    catch { return $null }
+    finally { $ErrorActionPreference = $prev }
+    if (-not ($out | Where-Object { $_ -match '^\s*AzureAdJoined\s*:\s*YES' })) { return $null }
+    foreach ($line in $out) {
+        if ($line -match '^\s*TenantId\s*:\s*([0-9a-fA-F-]{36})\s*$') { return $Matches[1] }
+    }
+    return $null
 }
 
 $script:BoundKeys = @($PSBoundParameters.Keys)
@@ -182,51 +233,30 @@ if (Test-Path $AzcmAgent) {
     }
 }
 
+# An Entra-joined (or hybrid-joined) machine knows its tenant - nothing else.
+Set-SettingIfEmpty TenantId (Get-EntraJoinTenantId) 'Entra join'
+
+# A machine registered to a host pool before keeps the pool's object ID; used
+# after sign-in to pre-select that pool.
+$PriorHostPoolId = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\RDInfraAgent' -Name HostPoolId -ErrorAction SilentlyContinue).HostPoolId
+
 $canPrompt = Test-CanPrompt
 $missing   = @($RequiredKeys | Where-Object { Test-Placeholder (Get-Variable -Name $_ -ValueOnly) })
 
+# Unattended runs never prompt and never guess: every value must already be known.
 if ($missing -and -not $canPrompt) {
     throw "Missing required values: $($missing -join ', '). Pass them as parameters or set them in $SavedConfig (see avd-hybrid.config.example.json). No prompt: this run has no one at the console."
 }
 
-if ($canPrompt) {
-    if ($missing) {
-        Write-Host "`nEnter the AVD Hybrid settings (saved to $SavedConfig for later runs):"
-        foreach ($k in $missing) {
-            # The host pool usually sits with the Arc machines; offer that as the default.
-            $default = if ($k -eq 'HostPoolRG' -and -not (Test-Placeholder $ArcRG)) { $ArcRG } else { '' }
-            Set-Variable -Name $k -Value (Read-SettingValue $k $default)
-            $script:Source[$k] = 'entered'
-        }
-    }
-
-    # Show what will be used and let the engineer change anything before Azure is touched.
-    while ($true) {
-        Write-Host "`nSettings for this run:"
-        $i = 0
-        $editable = $RequiredKeys + 'ProxyUrl'
-        foreach ($k in $editable) {
-            $i++
-            $v = Get-Variable -Name $k -ValueOnly
-            $src = if ($script:Source[$k]) { " ($($script:Source[$k]))" } else { '' }
-            Write-Host ("    {0}. {1,-15} {2}{3}" -f $i, $k, $(if ($v) { $v } else { '-' }), $src)
-        }
-        $choice = (Read-Host "Press Enter to continue, or type a number to change it").Trim()
-        if (-not $choice) { break }
-        $n = $choice -as [int]
-        if ($n -ge 1 -and $n -le $editable.Count) {
-            $k = $editable[$n - 1]
-            $v = Read-SettingValue $k (Get-Variable -Name $k -ValueOnly) -Optional:($k -eq 'ProxyUrl')
-            Set-Variable -Name $k -Value $v
-            $script:Source[$k] = 'entered'
-        }
-    }
+# The tenant is needed to sign in, so it is settled first. Anything else missing
+# is picked from Azure after sign-in.
+if ($canPrompt -and $script:BoundKeys -notcontains 'TenantId') {
+    $from = if ($script:Source['TenantId']) { " (from $($script:Source['TenantId']))" } else { '' }
+    Write-Host "`nTenant to sign in to$from - Enter to accept:"
+    $t = Read-SettingValue TenantId $TenantId
+    if ($t -ne $TenantId) { Set-Setting TenantId $t }
 }
-
-foreach ($k in $RequiredKeys + 'ProxyUrl') {
-    $v = Get-Variable -Name $k -ValueOnly
-    if ($v -and -not (Test-SettingValue $k $v)) { throw "Value for $k is not valid: '$v'." }
-}
+if (-not (Test-SettingValue TenantId $TenantId)) { throw "Value for TenantId is not valid: '$TenantId'." }
 
 # Service principal: the app ID is saved, the client secret never is.
 if ($UseServicePrincipal -and -not $ServicePrincipalCredential) {
@@ -236,19 +266,6 @@ if ($UseServicePrincipal -and -not $ServicePrincipalCredential) {
     if (-not $ServicePrincipalCredential) { throw "No service principal credential entered." }
 }
 if ($ServicePrincipalCredential) { $ServicePrincipalAppId = $ServicePrincipalCredential.UserName }
-
-# Save the settings for the next run, readable only by Administrators and SYSTEM.
-# The file holds tenant/subscription IDs and resource names: not secrets, but not
-# for ordinary users either. The transcripts in the same folder get the same ACL.
-$toSave = [ordered]@{}
-foreach ($k in $SavedKeys) { $toSave[$k] = "$(Get-Variable -Name $k -ValueOnly)" }
-$toSave['SavedBy'] = "Install-AvdHybridSessionHost v$ScriptVersion"
-$toSave['SavedAt'] = (Get-Date).ToString('u')
-$toSave | ConvertTo-Json | Set-Content -Path $SavedConfig -Encoding ASCII
-# Files in the folder inherit the new ACL.
-& icacls.exe $LogRoot /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' /Q | Out-Null
-if ($LASTEXITCODE -ne 0) { Write-Warning "Could not restrict $LogRoot to Administrators and SYSTEM (icacls exit $LASTEXITCODE)." }
-Write-Host "Settings saved to $SavedConfig"
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference    = 'SilentlyContinue'   # speeds up Invoke-WebRequest considerably
@@ -314,24 +331,146 @@ Write-Step "Authenticating to Azure"
 
 # WAM needs a parent window handle, which doesn't exist over SSH / PSRemoting /
 # Server Core / VS Code terminal. Disable it and fall back to device code.
-Update-AzConfig -EnableLoginByWam $false -Scope Process | Out-Null
+# Newer Az.Accounts also asks for a subscription during sign-in; the script picks
+# the subscription itself below, so turn that off where the setting exists.
+$azConfig = @{ EnableLoginByWam = $false; Scope = 'Process' }
+if ((Get-Command Update-AzConfig).Parameters.ContainsKey('LoginExperienceV2')) { $azConfig.LoginExperienceV2 = 'Off' }
+Update-AzConfig @azConfig | Out-Null
 
+# No -Subscription here: a saved subscription the account can't see would fail
+# the sign-in itself. It is checked, or picked, in the next step.
 if ($UseServicePrincipal) {
-    if (-not $ServicePrincipalCredential) {
-        $ServicePrincipalCredential = Get-Credential -Message "Client secret as the password"
-    }
-    Connect-AzAccount -ServicePrincipal `
-                      -TenantId $TenantId `
-                      -Credential $ServicePrincipalCredential `
-                      -Subscription $SubscriptionId | Out-Null
+    Connect-AzAccount -ServicePrincipal -TenantId $TenantId -Credential $ServicePrincipalCredential | Out-Null
 }
 else {
-    Connect-AzAccount -UseDeviceAuthentication `
-                      -TenantId $TenantId `
-                      -Subscription $SubscriptionId | Out-Null
+    Connect-AzAccount -UseDeviceAuthentication -TenantId $TenantId | Out-Null
+}
+Write-Host "    Signed in as $((Get-AzContext).Account.Id)"
+
+
+# ---------------------------------------------------------------------------
+# Settings, part 2 (after sign-in): check every known value against Azure and
+# pick anything missing from lists. Unattended runs only check: a value Azure
+# doesn't know stops the run.
+# ---------------------------------------------------------------------------
+Write-Step "Checking settings against Azure"
+
+function Get-RgFromId { param([string]$Id) if ($Id -match '/resourceGroups/([^/]+)/') { $Matches[1] } }
+
+# A known value that Azure doesn't have: stop if unattended, otherwise warn and re-pick.
+function Clear-BadSetting {
+    param([string[]]$Keys, [string]$Message)
+    if (-not $canPrompt) { throw $Message }
+    Write-Warning $Message
+    foreach ($k in $Keys) { Set-Variable -Name $k -Value '' -Scope Script }
 }
 
-Select-AzSubscription -SubscriptionId $SubscriptionId | Out-Null
+function Resolve-AzureSettings {
+    # Subscription
+    $subs = @(Get-AzSubscription -TenantId $TenantId | Where-Object { $_.State -eq 'Enabled' } | Sort-Object Name)
+    if (-not $subs) { throw "This account sees no enabled subscriptions in tenant $TenantId." }
+    if (-not (Test-Placeholder $SubscriptionId) -and -not ($subs | Where-Object { $_.Id -eq $SubscriptionId })) {
+        Clear-BadSetting SubscriptionId "Subscription $SubscriptionId ($($script:Source['SubscriptionId'])) is not visible to this account in tenant $TenantId."
+    }
+    if (Test-Placeholder $SubscriptionId) {
+        $items = @($subs | ForEach-Object { [pscustomobject]@{ Value = $_.Id; Label = "$($_.Name)  ($($_.Id))" } })
+        Set-Setting SubscriptionId (Select-SettingItem 'Subscription' $items) 'picked'
+    }
+    Set-AzContext -Tenant $TenantId -Subscription $SubscriptionId | Out-Null
+
+    # Host pool (gives HostPoolRG too)
+    if (-not (Test-Placeholder $HostPoolName) -and -not (Test-Placeholder $HostPoolRG)) {
+        $hp = $null; try { $hp = Get-AzWvdHostPool -ResourceGroupName $HostPoolRG -Name $HostPoolName -ErrorAction Stop } catch { }
+        if (-not $hp) {
+            Clear-BadSetting HostPoolName,HostPoolRG "Host pool '$HostPoolName' not found in resource group '$HostPoolRG' ($($script:Source['HostPoolName']))."
+        }
+    }
+    if ((Test-Placeholder $HostPoolName) -or (Test-Placeholder $HostPoolRG)) {
+        $pools = @(Get-AzWvdHostPool | Sort-Object Name | ForEach-Object {
+            $rg = Get-RgFromId $_.Id
+            [pscustomobject]@{ Value = "$rg/$($_.Name)"; Label = "$($_.Name)  (resource group $rg, $($_.Location))"; Name = $_.Name; Rg = $rg; ObjectId = $_.ObjectId }
+        })
+        # Only the name known (no RG): narrow to pools of that name.
+        if (-not (Test-Placeholder $HostPoolName)) {
+            $named = @($pools | Where-Object { $_.Name -eq $HostPoolName })
+            if ($named) { $pools = $named }
+        }
+        if (-not $pools) { throw "No host pools visible in subscription $SubscriptionId. Create the host pool first, or check the account's access." }
+        $default = ($pools | Where-Object { $PriorHostPoolId -and $_.ObjectId -eq $PriorHostPoolId } | Select-Object -First 1).Value
+        if ($default) { Write-Host "    This machine was registered to a host pool before; it is marked *." }
+        $pick = Select-SettingItem 'Host pool' $pools $default
+        $sel  = $pools | Where-Object { $_.Value -eq $pick } | Select-Object -First 1
+        Set-Setting HostPoolName $sel.Name 'picked'
+        Set-Setting HostPoolRG   $sel.Rg   'picked'
+    }
+
+    # Arc resource group (gives the default region)
+    $rgObj = $null
+    if (-not (Test-Placeholder $ArcRG)) {
+        try { $rgObj = Get-AzResourceGroup -Name $ArcRG -ErrorAction Stop } catch { }
+        if (-not $rgObj) { Clear-BadSetting ArcRG "Resource group '$ArcRG' ($($script:Source['ArcRG'])) not found in subscription $SubscriptionId." }
+    }
+    if (Test-Placeholder $ArcRG) {
+        $items = @(Get-AzResourceGroup | Sort-Object ResourceGroupName | ForEach-Object {
+            [pscustomobject]@{ Value = $_.ResourceGroupName; Label = "$($_.ResourceGroupName)  ($($_.Location))" }
+        })
+        if (-not $items) { throw "No resource groups visible in subscription $SubscriptionId." }
+        Write-Host "    The host pool's resource group is marked *."
+        Set-Setting ArcRG (Select-SettingItem 'Resource group for the Arc machine' $items $HostPoolRG) 'picked'
+        $rgObj = Get-AzResourceGroup -Name $ArcRG
+    }
+
+    # Region: defaults to the Arc resource group's location
+    if (Test-Placeholder $ArcRegion) {
+        Set-Setting ArcRegion (Read-SettingValue ArcRegion $rgObj.Location)
+    }
+}
+
+Resolve-AzureSettings
+
+# Show what will be used and let the engineer change anything before Azure is changed.
+if ($canPrompt) {
+    while ($true) {
+        $subName = (Get-AzContext).Subscription.Name
+        $src = { param($k) if ($script:Source[$k]) { "  ($($script:Source[$k]))" } else { '' } }
+        Write-Host "`nSettings for this run:"
+        Write-Host "       Tenant           $TenantId$(& $src TenantId)  - rerun with -TenantId to change"
+        Write-Host "    1. Subscription     $subName ($SubscriptionId)$(& $src SubscriptionId)"
+        Write-Host "    2. Host pool        $HostPoolName in $HostPoolRG$(& $src HostPoolName)"
+        Write-Host "    3. Arc RG           $ArcRG$(& $src ArcRG)"
+        Write-Host "    4. Arc region       $ArcRegion$(& $src ArcRegion)"
+        Write-Host "    5. Proxy URL        $(if ($ProxyUrl) { $ProxyUrl } else { '-' })$(& $src ProxyUrl)"
+        $choice = (Read-Host "Press Enter to continue, or type a number to change it").Trim()
+        if (-not $choice) { break }
+        switch ($choice) {
+            '1' { foreach ($k in 'SubscriptionId','HostPoolName','HostPoolRG','ArcRG','ArcRegion') { Set-Variable -Name $k -Value '' }; Resolve-AzureSettings }
+            '2' { foreach ($k in 'HostPoolName','HostPoolRG') { Set-Variable -Name $k -Value '' }; Resolve-AzureSettings }
+            '3' { foreach ($k in 'ArcRG','ArcRegion') { Set-Variable -Name $k -Value '' }; Resolve-AzureSettings }
+            '4' { Set-Setting ArcRegion (Read-SettingValue ArcRegion $ArcRegion) }
+            '5' { Set-Setting ProxyUrl (Read-SettingValue ProxyUrl $ProxyUrl -Optional) }
+            default { Write-Host "      Type 1-5, or press Enter." -ForegroundColor Yellow }
+        }
+    }
+}
+
+foreach ($k in $RequiredKeys + 'ProxyUrl') {
+    $v = Get-Variable -Name $k -ValueOnly
+    if ((Test-Placeholder $v) -and $k -ne 'ProxyUrl') { throw "No value for $k." }
+    if ($v -and -not (Test-SettingValue $k $v)) { throw "Value for $k is not valid: '$v'." }
+}
+
+# Save the settings for the next run, readable only by Administrators and SYSTEM.
+# The file holds tenant/subscription IDs and resource names: not secrets, but not
+# for ordinary users either. The transcripts in the same folder get the same ACL.
+$toSave = [ordered]@{}
+foreach ($k in $SavedKeys) { $toSave[$k] = "$(Get-Variable -Name $k -ValueOnly)" }
+$toSave['SavedBy'] = "Install-AvdHybridSessionHost v$ScriptVersion"
+$toSave['SavedAt'] = (Get-Date).ToString('u')
+$toSave | ConvertTo-Json | Set-Content -Path $SavedConfig -Encoding ASCII
+# Files in the folder inherit the new ACL.
+& icacls.exe $LogRoot /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' /Q | Out-Null
+if ($LASTEXITCODE -ne 0) { Write-Warning "Could not restrict $LogRoot to Administrators and SYSTEM (icacls exit $LASTEXITCODE)." }
+Write-Host "    Settings saved to $SavedConfig"
 Write-Host "    Context: $((Get-AzContext).Account.Id) / $((Get-AzContext).Subscription.Name)"
 
 
