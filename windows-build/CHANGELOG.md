@@ -2,6 +2,11 @@
 
 All notable changes to `Prep-Windows.ps1` (from v2.0) and, before it, `Prep-W11.ps1`, `Prep-WS2025-RDSH.ps1`, `Prep-WS2025-Server.ps1` and `Prep-Lite.ps1`. Before v1.8 the build scripts were `Prep-W11-VDI-GoldenImage.ps1`, `Prep-WS2025-RDSH-Template.ps1` and `Prep-WS2025-Server-Template.ps1`; older entries below use those names.
 
+## [v2.0.2] - 2026-12-14
+
+### Fixed
+- **Rename and domain join, in place and on clones.** `Add-Computer -NewName` joined under the old name and then renamed the AD account straight away, which can fail with "The directory service is busy"; the machine ended up joined with its random WIN- name, and the fallback rename was refused without domain credentials. The machine is now renamed locally first, then joined with `-Options JoinWithNewName`, so AD creates the account with the new name in one call. If a join attempt reports an error but the machine is joined, that counts as joined (no more "already in that domain" retries), and each failed attempt goes into the ticket notes. A clone whose join fails still doesn't reboot, so its log can be read.
+
 ## [v2.0.1] - 2026-12-14
 
 ### Fixed
