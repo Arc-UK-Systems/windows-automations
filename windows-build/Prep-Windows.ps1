@@ -44,9 +44,11 @@
  then disables the built-in Administrator; stage 2 logs in as that account.
  Use a password unique to the customer and store it in IT Glue. Elevated PowerShell, then paste
  this as ONE line - it saves the script under C:\ArcLogs\WindowsBuild and
- runs it (the stage-2 resume needs a real file on disk, so don't irm|iex):
+ runs it (the stage-2 resume needs a real file on disk, so don't irm|iex).
+ It has no quote marks on purpose: a VM console that types pasted text
+ (Hyper-V Type clipboard text) can turn ' and " into # and ~:
 
-   [Net.ServicePointManager]::SecurityProtocol='Tls12'; $p="$env:SystemDrive\ArcLogs\WindowsBuild\Prep-Windows.ps1"; md (Split-Path $p) -Force|Out-Null; irm https://raw.githubusercontent.com/Arc-UK-Systems/windows-automations/main/windows-build/Prep-Windows.ps1 -OutFile $p; Set-ExecutionPolicy Bypass -Scope Process -Force; & $p
+   [Net.ServicePointManager]::SecurityProtocol=3072; $p=Join-Path $env:SystemDrive ArcLogs\WindowsBuild\Prep-Windows.ps1; md (Split-Path $p) -Force|Out-Null; irm https://raw.githubusercontent.com/Arc-UK-Systems/windows-automations/main/windows-build/Prep-Windows.ps1 -OutFile $p; Set-ExecutionPolicy Bypass -Scope Process -Force; & $p
 
  Add e.g. -Target RDSH -Mode Base to the end to skip the questions.
  Add -AdminName XXXAdmin to skip the admin name question, and -CommonApps
@@ -142,7 +144,7 @@ param(
     [string]$CommonApps = 'Ask'    # builds: install 7-Zip and SumatraPDF (Yes/No) without asking
 )
 
-$ScriptVersion = '2.0'
+$ScriptVersion = '2.0.1'
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference    = 'SilentlyContinue'   # Invoke-WebRequest is far faster without the progress UI
@@ -1402,7 +1404,7 @@ if ($Resume) {
         Write-Host "`nBase install complete - server left in a workgroup, not sysprepped." -ForegroundColor Green
         Show-OutstandingReminders -Heading 'NEXT'
         Write-Host "  - Customise, snapshot, UAT, revert; don't domain-join it if it will be sysprepped." -ForegroundColor Yellow
-        Write-Host "  - Then template and sysprep:  & '$ScriptCopy' -Target $Target -Mode Sysprep" -ForegroundColor Yellow
+        Write-Host "  - Then template and sysprep:  & $ScriptCopy -Target $Target -Mode Sysprep" -ForegroundColor Yellow
         Add-TicketNote "Base install complete - left in a workgroup, not sysprepped, ready for customisation. Next: customise, then run -Target $Target -Mode Sysprep [S]."
         Complete-Run
         return
@@ -2567,14 +2569,14 @@ if (Register-StageTwo -RunAs $stageTwoUser) {
         Write-Warning 'No standing admin, so no auto-logon: after the reboot, log in manually to start stage 2.'
         Add-TicketNote 'Stage 1 complete - rebooting; stage 2 starts at the next manual logon.'
     }
-    Write-Host "If stage 2 doesn't start, run:  & '$ScriptCopy' -Resume -Target $Target -Mode $Mode" -ForegroundColor DarkGray
+    Write-Host "If stage 2 doesn't start, run:  & $ScriptCopy -Resume -Target $Target -Mode $Mode" -ForegroundColor DarkGray
     Write-Host "Ticket notes so far are in $TicketNotesFile - the full notes are shown at the end of stage 2." -ForegroundColor DarkGray
     Write-Host "`nRebooting in 15 seconds to finish role/feature changes. Press Ctrl+C to cancel..." -ForegroundColor Yellow
     try { Stop-Transcript | Out-Null } catch { }
     Start-Sleep -Seconds 15
     Restart-Computer -Force
 } else {
-    Write-Host "REBOOT this machine, then run:  & '$ScriptCopy' -Resume -Target $Target -Mode $Mode" -ForegroundColor Yellow
+    Write-Host "REBOOT this machine, then run:  & $ScriptCopy -Resume -Target $Target -Mode $Mode" -ForegroundColor Yellow
     Add-TicketNote "Stage 1 complete - stage 2 could not be scheduled; reboot and run -Resume -Target $Target -Mode $Mode to finish."
     Complete-Run
 }

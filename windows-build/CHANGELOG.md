@@ -2,6 +2,11 @@
 
 All notable changes to `Prep-Windows.ps1` (from v2.0) and, before it, `Prep-W11.ps1`, `Prep-WS2025-RDSH.ps1`, `Prep-WS2025-Server.ps1` and `Prep-Lite.ps1`. Before v1.8 the build scripts were `Prep-W11-VDI-GoldenImage.ps1`, `Prep-WS2025-RDSH-Template.ps1` and `Prep-WS2025-Server-Template.ps1`; older entries below use those names.
 
+## [v2.0.1] - 2026-12-14
+
+### Fixed
+- **One-liners and printed commands have no quote marks.** A VM console that types pasted text (Hyper-V's Type clipboard text) turned `'` and `"` into `#` and `~`, so the one-liner stopped at a `>>` prompt. The download line now uses `SecurityProtocol=3072` and `Join-Path`, the re-run line `& (Join-Path ...)`, and the commands the script prints for `-Resume` and sysprep prep drop their quotes. README, engineer guide and Confluence updated, with a troubleshooting row for `>>`.
+
 ## [v2.0] - 2026-12-13
 
 ### Added
