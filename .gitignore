@@ -6,3 +6,7 @@ NetSetup.LOG
 # Hyper-V onboarding: real per-cluster configs hold hostnames/IPs/site IDs - only the example is committed
 hyperv-cluster/*.json
 !hyperv-cluster/cluster.example.json
+
+# AVD Hybrid: real config holds tenant/subscription IDs and resource names - only the example is committed
+avd-hybrid/*.json
+!avd-hybrid/avd-hybrid.config.example.json
