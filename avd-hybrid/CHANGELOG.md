@@ -4,7 +4,14 @@ All notable changes to `Install-AvdHybridSessionHost.ps1`.
 
 ## [Unreleased]
 
+### Added
+- **Registration is confirmed, not assumed** (`0.4.0-dev`), from the first real run, whose last line said "registered to <pool>" on the strength of the extension reporting `Succeeded`, which only means it installed. A new step 11 waits up to 10 minutes for the machine to appear in the host pool's session hosts as `Available` (matched on the short computer name) and for `IsRegistered` = 1 under `HKLM:\SOFTWARE\Microsoft\RDInfraAgent`. Only then does it say "registered ... (Available)". Otherwise it ends with "registration not confirmed" and prints quote-free commands to find out why (registry, WVD-Agent events, extension logs).
+- **RDSH role check on Windows Server** (step 0, before any Azure work). If `RDS-RD-Server` is missing, an attended run offers to install it and reboot, then stops; the next run picks up the saved settings. Declined or unattended, it warns that the extension will install the role and reboot mid-install, and step 11 says so too. A role waiting for a reboot stops the run with that message.
+
 ### Changed
+- **Waits for Arc to report Connected** before installing extensions. The first real run went on while the resource still said `AwaitingConnection` (agent version blank). Step 6 now waits up to 5 minutes and stops if it never connects.
+- **`azcmagent connect` (and `config set proxy.url`) output goes into the log**, through `Invoke-Azcm`. Called directly, a native program's output skipped the transcript, so a failed connect left no reason in the log.
+- **A region taken from the resource group's default shows as "(from resource group)"** in the settings summary, not "(entered)".
 - **The version is easier to see** (`0.3.3-dev`). The run starts with a banner (script name and version, machine, start time), the console window title shows the version and machine, the closing "Done" line repeats the version, and a run that stops on an error prints the version and log folder in red before the error, so a pasted failure says which build ran.
 
 ### Fixed

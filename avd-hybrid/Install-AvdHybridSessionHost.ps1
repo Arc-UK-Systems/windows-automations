@@ -4,17 +4,20 @@
     connects it to Azure Arc and installs the AVD CloudDeviceExtension.
 
 .DESCRIPTION
+    0. Windows Server: checks the RDSH role, offers to install it (and reboot) first
     1. Installs required Az modules
     2. Authenticates to Azure (device code by default - WAM-safe), then checks the
        settings against Azure and offers pick lists for anything missing
     3. Registers required resource providers
     4. Installs the Azure Connected Machine agent if not present
     5. Connects the machine to Azure Arc using the existing ARM token
-    6. Verifies the Arc resource, its region and system-assigned managed identity
+    6. Verifies the Arc resource, waits for it to report Connected, checks its
+       region and system-assigned managed identity
     7. Verifies the GA CloudDeviceExtension is published in the region
     8. Gets the host pool registration token (reuses a valid one - see README)
     9. Cleans up any existing/stale CloudDeviceExtension (GA or -Test, ARM and local)
    10. Installs the AVD CloudDeviceExtension and waits for a final provisioning state
+   11. Confirms the machine is in the host pool as Available (IsRegistered = 1)
 
 .NOTES
     Must be run elevated on the target machine.
@@ -75,7 +78,7 @@ param(
     [pscredential]$ServicePrincipalCredential
 )
 
-$ScriptVersion = '0.3.3-dev'
+$ScriptVersion = '0.4.0-dev'
 
 $LogRoot = "$env:SystemDrive\ArcLogs\AvdHybrid"
 New-Item -ItemType Directory -Path $LogRoot -Force | Out-Null
@@ -317,6 +320,52 @@ function Get-ArmCdeExtensions {
 
 
 # ---------------------------------------------------------------------------
+# 0. Windows Server: Remote Desktop Session Host role
+#    Without it the extension installs the role itself and reboots the machine
+#    mid-install. Installing it first puts the reboot under the engineer's control.
+#    Done before any Azure work, so a reboot here costs nothing.
+# ---------------------------------------------------------------------------
+$RdshRebootExpected = $false
+$os = Get-CimInstance Win32_OperatingSystem
+if ($os.ProductType -ne 1) {
+    Write-Step "Checking Remote Desktop Session Host role ($($os.Caption))"
+    $rdsh = Get-WindowsFeature -Name RDS-RD-Server
+    if ($rdsh.Installed) {
+        Write-Host "    Installed"
+        if ($rdsh.InstallState -eq 'InstallPending') {
+            throw "The RDSH role is installed but waiting for a reboot. Restart the machine, then run the one-liner again (the settings are saved)."
+        }
+    }
+    else {
+        $install = $false
+        if ($canPrompt) {
+            Write-Host "    Not installed. The AVD extension would install it and reboot this machine during the install."
+            $answer = (Read-Host "    Install the RDSH role now, then reboot and run the script again? [Y/n]").Trim()
+            $install = $answer -notmatch '^(n|no)$'
+        }
+        if ($install) {
+            Write-Host "    Installing RDS-RD-Server..."
+            $result = Install-WindowsFeature -Name RDS-RD-Server
+            if (-not $result.Success) { throw "Installing the RDSH role failed (exit code $($result.ExitCode))." }
+            if ("$($result.RestartNeeded)" -eq 'Yes') {
+                Write-Host "    Installed. A reboot is needed before the AVD extension goes on." -ForegroundColor Yellow
+                Write-Host "    After the reboot, run the one-liner again: the settings are saved, so it only needs Enter to confirm."
+                $answer = (Read-Host "    Reboot now? [Y/n]").Trim()
+                try { Stop-Transcript | Out-Null } catch { }
+                if ($answer -notmatch '^(n|no)$') { Restart-Computer -Force }
+                return
+            }
+            Write-Host "    Installed, no reboot needed"
+        }
+        else {
+            Write-Warning "The RDSH role is not installed. The AVD extension will install it and REBOOT this machine during the install; the host registers after that reboot."
+            $RdshRebootExpected = $true
+        }
+    }
+}
+
+
+# ---------------------------------------------------------------------------
 # 1. Modules
 # ---------------------------------------------------------------------------
 Write-Step "Checking PowerShell modules"
@@ -442,7 +491,8 @@ function Resolve-AzureSettings {
 
     # Region: defaults to the Arc resource group's location
     if (Test-Placeholder $ArcRegion) {
-        Set-Setting ArcRegion (Read-SettingValue ArcRegion $rgObj.Location)
+        $region = Read-SettingValue ArcRegion $rgObj.Location
+        Set-Setting ArcRegion $region $(if ($region -eq $rgObj.Location) { 'from resource group' } else { 'entered' })
     }
 }
 
@@ -567,20 +617,27 @@ else {
         $tokenObj.Token
     }
 
-    if ($ProxyUrl) { & $AzcmAgent config set proxy.url $ProxyUrl }
+    # azcmagent's output goes through Invoke-Azcm so it lands in the transcript
+    # (called directly, a native program's output skips the log). It does not
+    # echo the access token.
+    if ($ProxyUrl) {
+        Invoke-Azcm @('config','set','proxy.url',$ProxyUrl) | ForEach-Object { Write-Host "    $_" }
+        if ($LASTEXITCODE -ne 0) { throw "azcmagent config set proxy.url failed with exit code $LASTEXITCODE" }
+    }
 
-    & $AzcmAgent connect `
-        --access-token    $armToken `
-        --tenant-id       $TenantId `
-        --subscription-id $SubscriptionId `
-        --resource-group  $ArcRG `
-        --location        $ArcRegion `
-        --resource-name   $ArcMachine `
-        --cloud           AzureCloud
-
-    if ($LASTEXITCODE -ne 0) { throw "azcmagent connect failed with exit code $LASTEXITCODE" }
-
+    $connectOut = Invoke-Azcm @('connect',
+        '--access-token',    $armToken,
+        '--tenant-id',       $TenantId,
+        '--subscription-id', $SubscriptionId,
+        '--resource-group',  $ArcRG,
+        '--location',        $ArcRegion,
+        '--resource-name',   $ArcMachine,
+        '--cloud',           'AzureCloud')
+    $connectExit = $LASTEXITCODE
     $armToken = $null
+    $connectOut | Where-Object { $_ -and $_.Trim() } | ForEach-Object { Write-Host "    $_" }
+
+    if ($connectExit -ne 0) { throw "azcmagent connect failed with exit code $connectExit (output above)." }
     Write-Host "    Connected"
 }
 
@@ -605,7 +662,20 @@ if ($arc.Location -ne $ArcRegion) {
     throw "Arc resource '$($arc.Name)' is in '$($arc.Location)' but this deployment expects '$ArcRegion'. Offboard and reconnect in the correct region."
 }
 
-Write-Host "    Found '$($arc.Name)' in $($arc.Location) (agent $($arc.AgentVersion), status $($arc.Status))"
+Write-Host "    Found '$($arc.Name)' in $($arc.Location) (status $($arc.Status))"
+
+# Straight after 'azcmagent connect' the resource shows AwaitingConnection until
+# the agent's first heartbeat. Extensions go on only once it reports Connected.
+$deadline = (Get-Date).AddMinutes(5)
+while ($arc.Status -ne 'Connected' -and (Get-Date) -lt $deadline) {
+    Write-Host "    Waiting for the agent to report Connected (now $($arc.Status))..."
+    Start-Sleep -Seconds 15
+    $arc = Get-AzConnectedMachine -ResourceGroupName $ArcRG -Name $ArcMachine -ErrorAction SilentlyContinue
+}
+if ($arc.Status -ne 'Connected') {
+    throw "Arc resource '$ArcMachine' is '$($arc.Status)' after 5 minutes, not Connected. Check 'azcmagent show' and the agent's network access, then rerun."
+}
+Write-Host "    Connected (agent $($arc.AgentVersion))"
 
 if ($arc.IdentityType -ne 'SystemAssigned' -or -not $arc.IdentityPrincipalId) {
     throw "Arc resource '$($arc.Name)' has no system-assigned managed identity. The GA CloudDeviceExtension requires one - enable it on the Arc machine resource and rerun."
@@ -758,7 +828,55 @@ if ($ext.ProvisioningState -ne 'Succeeded') {
     throw "Extension state: $($ext.ProvisioningState). Status: $($ext.InstanceViewStatusMessage). Logs: C:\ProgramData\GuestConfig\extension_logs\$ExtName"
 }
 
-Write-Step "Done - $Banner"
-Write-Host "    $ArcMachine onboarded to Arc in $ArcRG ($ArcRegion) and registered to $HostPoolName"
+Write-Host "    Extension state: Succeeded"
+
+
+# ---------------------------------------------------------------------------
+# 11. Confirm the host registered to the pool
+#     'Succeeded' means the extension installed, not that the AVD agent joined
+#     the pool. Wait for this machine to show in the pool's session hosts as
+#     Available, and for the local agent to record IsRegistered = 1.
+# ---------------------------------------------------------------------------
+Write-Step "Checking registration to host pool $HostPoolName"
+
+if ($RdshRebootExpected) {
+    Write-Warning "The extension is installing the RDSH role and will reboot this machine; registration completes after that. If this window closes, check the session hosts in the portal after the reboot."
+}
+
+function Get-ThisSessionHost {
+    # Session host names are '<pool>/<fqdn>'; match on the short computer name.
+    Get-AzWvdSessionHost -ResourceGroupName $HostPoolRG -HostPoolName $HostPoolName -ErrorAction SilentlyContinue |
+        Where-Object { ((($_.Name -split '/')[-1]) -split '\.')[0] -eq $env:COMPUTERNAME } |
+        Select-Object -First 1
+}
+
+$registered = $false
+$sh         = $null
+$deadline   = (Get-Date).AddMinutes(10)
+do {
+    $local = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\RDInfraAgent' -Name IsRegistered -ErrorAction SilentlyContinue).IsRegistered
+    $sh    = Get-ThisSessionHost
+    if ($local -eq 1 -and $sh -and $sh.Status -eq 'Available') { $registered = $true; break }
+    $poolState = if ($sh) { $sh.Status } else { 'not in pool yet' }
+    Write-Host "    Local agent IsRegistered: $(if ($null -ne $local) { $local } else { '-' }); session host: $poolState"
+    Start-Sleep -Seconds 20
+} while ((Get-Date) -lt $deadline)
+
+if ($registered) {
+    Write-Host "    Session host '$($sh.Name)' is Available (agent $($sh.AgentVersion))"
+    Write-Step "Done - $Banner"
+    Write-Host "    $ArcMachine onboarded to Arc in $ArcRG ($ArcRegion) and registered to $HostPoolName (Available)"
+}
+else {
+    $state = if ($sh) { "in the pool as '$($sh.Status)'" } else { 'not in the pool' }
+    Write-Warning "The extension installed, but after 10 minutes this machine is $state. Registration may still finish; check the session hosts in the portal."
+    Write-Host "    To see why, on this machine:"
+    Write-Host "      Get-ItemProperty HKLM:\SOFTWARE\Microsoft\RDInfraAgent | Select HostPoolId, IsRegistered"
+    Write-Host "      Get-WinEvent -LogName Application -MaxEvents 200 | Where ProviderName -eq WVD-Agent | Select -First 20 TimeCreated, Id, Message | Format-List"
+    Write-Host "      Extension logs: C:\ProgramData\GuestConfig\extension_logs\$ExtName"
+    Write-Host "    INVALID_REGISTRATION_TOKEN in those events means another host was given a new token meanwhile: rerun this script."
+    Write-Step "Done (registration not confirmed) - $Banner"
+    Write-Host "    $ArcMachine onboarded to Arc in $ArcRG ($ArcRegion); registration to $HostPoolName not confirmed"
+}
 Write-Host "    Log: $LogRoot"
 Stop-Transcript | Out-Null

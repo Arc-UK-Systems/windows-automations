@@ -88,6 +88,10 @@ registration token is never printed.
 
 ## What it does
 
+0. On Windows Server, checks the Remote Desktop Session Host role. If it is
+   missing, an attended run offers to install it and reboot first (then run the
+   one-liner again; the settings are saved). Declined or unattended, it warns
+   that the extension will install the role and reboot mid-install.
 1. Installs the Az modules it needs (and TLS 1.2 / the NuGet provider on Windows PowerShell 5.1).
 2. Signs in to Azure (device code, or service principal), checks the settings
    against Azure, offers pick lists for anything missing, and saves them.
@@ -96,12 +100,19 @@ registration token is never printed.
 5. Connects the machine to Arc. If it is already connected, checks that the
    tenant, subscription, resource group and region match the configured values
    and stops if they don't.
-6. Checks the Arc resource: region and system-assigned managed identity.
+6. Checks the Arc resource: waits (up to 5 minutes) for it to report Connected
+   rather than AwaitingConnection, then checks region and system-assigned
+   managed identity. The `azcmagent connect` output is written to the log.
 7. Checks the extension is published in the region.
 8. Gets a host pool registration token.
 9. Removes any existing CloudDeviceExtension, including `-Test` variants, from
    ARM and from the local agent, and waits for ARM to confirm the delete.
 10. Installs the extension and waits for `Succeeded` or `Failed`.
+11. Confirms registration: waits (up to 10 minutes) for the machine to show in
+    the host pool's session hosts as `Available` and for the local agent's
+    `IsRegistered` to be 1. Only then does the last line say "registered". If
+    not, it says "registration not confirmed" and prints the commands to find
+    out why. `Succeeded` on the extension alone only means it installed.
 
 ## Things that will catch you out
 
@@ -118,7 +129,8 @@ registration token is never printed.
 - **Host pool identity needs Reader** on the resource group holding the Arc
   machines. The script does not check this yet.
 - **Windows Server hosts reboot** during install if the RDSH role isn't already
-  installed. Install RDSH first to avoid it.
+  installed. Step 0 offers to install it first so the reboot happens before the
+  extension goes on.
 - AVD Hybrid has no power management, autoscale, Start VM on Connect or Session
   Host Configuration.
 
