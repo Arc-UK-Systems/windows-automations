@@ -75,7 +75,7 @@ param(
     [pscredential]$ServicePrincipalCredential
 )
 
-$ScriptVersion = '0.3.1-dev'
+$ScriptVersion = '0.3.2-dev'
 
 $LogRoot = "$env:SystemDrive\ArcLogs\AvdHybrid"
 New-Item -ItemType Directory -Path $LogRoot -Force | Out-Null
@@ -317,13 +317,17 @@ if (-not (Get-PackageProvider -ListAvailable -Name NuGet -ErrorAction SilentlyCo
     Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Scope CurrentUser -Force | Out-Null
 }
 
-foreach ($m in @('Az.Accounts','Az.Resources','Az.DesktopVirtualization','Az.ConnectedMachine')) {
+# Install everything first, then import. Importing Az.Accounts before the other
+# modules are installed makes each later install (which pulls Az.Accounts in as a
+# dependency) warn that Az.Accounts "is currently in use".
+$AzModules = @('Az.Accounts','Az.Resources','Az.DesktopVirtualization','Az.ConnectedMachine')
+foreach ($m in $AzModules) {
     if (-not (Get-Module -ListAvailable -Name $m)) {
         Write-Host "    Installing $m..."
-        Install-Module $m -Scope CurrentUser -Repository PSGallery -Force -AllowClobber
+        Install-Module $m -Scope CurrentUser -Repository PSGallery -Force -AllowClobber -WarningAction SilentlyContinue
     }
-    Import-Module $m
 }
+foreach ($m in $AzModules) { Import-Module $m }
 
 
 # ---------------------------------------------------------------------------
@@ -335,9 +339,11 @@ Write-Step "Authenticating to Azure"
 # Server Core / VS Code terminal. Disable it and fall back to device code.
 # Newer Az.Accounts also asks for a subscription during sign-in; the script picks
 # the subscription itself below, so turn that off where the setting exists.
-$azConfig = @{ EnableLoginByWam = $false; Scope = 'Process' }
-if ((Get-Command Update-AzConfig).Parameters.ContainsKey('LoginExperienceV2')) { $azConfig.LoginExperienceV2 = 'Off' }
-Update-AzConfig @azConfig | Out-Null
+# Update-AzConfig's settings are dynamic parameters, so Get-Command can't be used
+# to test for LoginExperienceV2: try it and ignore an older module that lacks it.
+# Its "You may need to log in again" warnings don't apply to a fresh sign-in.
+Update-AzConfig -EnableLoginByWam $false -Scope Process -WarningAction SilentlyContinue | Out-Null
+try { Update-AzConfig -LoginExperienceV2 Off -Scope Process -WarningAction SilentlyContinue -ErrorAction Stop | Out-Null } catch { }
 
 # No -Subscription here: a saved subscription the account can't see would fail
 # the sign-in itself. It is checked, or picked, in the next step.
