@@ -77,12 +77,18 @@ VM running afterwards so you can look around in VMConnect; revert it yourself wh
 ## What it can and can't test
 
 - **Prompts:** PowerShell Direct can't answer prompts. Pass the parameters that make a
-  script run unattended, or use `-KeepVm` and finish in VMConnect.
+  script run unattended, or use `-Attended`: the harness prepares the VM, opens VMConnect
+  and shows the command to run there; you answer the prompts, press Enter in the harness,
+  and it collects `C:\ArcLogs` and reverts the VM. For example, a Windows 11 build:
+
+  ```powershell
+  .\tests\vm\Invoke-VmTest.ps1 -VMName ArcScriptTestW11 -Script windows-build\Prep-Windows.ps1 -Arguments @{ Target = 'W11'; Mode = 'InPlace'; CommonApps = 'No' } -Attended
+  ```
 - **Restarts:** if the script restarts the VM, the harness waits for it to come back and
   collects the logs. It doesn't follow later phases that run after the restart.
 - **Sysprep:** `Prep-Windows.ps1` Gold and Sysprep runs end by generalising the VM, after
   which PowerShell Direct can't sign in again, so the harness can't collect the transcript.
-  Use it for Check, Apply and InPlace runs; test sysprep endings with `-KeepVm` and VMConnect.
+  Use it for Check, Apply and InPlace runs; test sysprep endings with `-Attended -KeepVm`.
 - **Out of reach in a standalone VM:** `avd-hybrid` needs a real Azure host pool and an
   attended sign-in; `hyperv-cluster` needs HPE hardware and a cluster; the `windows-build`
   domain join needs AD; HPE SPP/iLO steps in `hyperv-standalone` need real ProLiant hardware.
