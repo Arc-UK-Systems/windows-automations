@@ -120,11 +120,11 @@ function Read-Value {
 }
 
 function Read-Secret {
-    param([string]$Prompt, [switch]$Confirm)
+    param([string]$Prompt, [switch]$Twice)   # -Twice: ask again to confirm
     while ($true) {
         $a = Read-Host "  $Prompt (input hidden)" -AsSecureString
         if ($a.Length -eq 0) { Write-Host '  Nothing entered.' -ForegroundColor Yellow; continue }
-        if (-not $Confirm) { return $a }
+        if (-not $Twice) { return $a }
         $b = Read-Host '  Again to confirm (input hidden)' -AsSecureString
         if ((ConvertFrom-Secure $a) -ceq (ConvertFrom-Secure $b)) { return $a }
         Write-Host '  They do not match - try again.' -ForegroundColor Yellow
@@ -1128,7 +1128,7 @@ function Invoke-Admin {
             if (-not (Confirm-Action "Local account '$name' already exists. Use it as the local admin (its password is not changed)")) { return 'Gate' }
         } else {
             while ($true) {
-                $pw = Read-Secret "Password for '$name'" -Confirm
+                $pw = Read-Secret "Password for '$name'" -Twice
                 try {
                     New-LocalUser -Name $name -Password $pw -PasswordNeverExpires -AccountNeverExpires -Description 'Arc local administrator' -ErrorAction Stop | Out-Null
                     break

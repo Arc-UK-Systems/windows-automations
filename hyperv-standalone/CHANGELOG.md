@@ -7,6 +7,7 @@ All notable changes to `ArcHyperVHost-Workshop.ps1`, `ArcHyperVHost-Site.ps1` an
 _Work in progress on the `develop` branch. `$ScriptVersion` is `0.2.3-dev`; the download one-liners point at `/develop/`. (v0.2.2 on `main` is the repository move, below.)_
 
 ### Changed
+- **`Read-Secret -Confirm` renamed `-Twice` (no behaviour change).** The repository's new lint check read the switch as PowerShell's own `-Confirm`. It's in the shared helper block, so all three scripts change; the two callers (the Site script's new local admin password and the Workshop script's iLO password) ask for the password twice as before.
 - **Repository moved to the `Arc-UK-Systems` organisation and renamed `windows-automations`.** The `/develop/` one-liners and fetch URLs now point at `https://raw.githubusercontent.com/Arc-UK-Systems/windows-automations/develop/...`. GitHub redirects the old `Arc-hub-tech/Automations` URLs, so anything saved elsewhere keeps working, but it now depends on that redirect - use the new URL. The same change went to `main` as v1.7.1 / v0.2.2 / v1.0.1.
 
 ## [v0.2.1] - 2026-10-12
