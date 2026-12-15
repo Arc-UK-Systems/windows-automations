@@ -80,6 +80,9 @@ VM running afterwards so you can look around in VMConnect; revert it yourself wh
   script run unattended, or use `-KeepVm` and finish in VMConnect.
 - **Restarts:** if the script restarts the VM, the harness waits for it to come back and
   collects the logs. It doesn't follow later phases that run after the restart.
+- **Sysprep:** `Prep-Windows.ps1` Gold and Sysprep runs end by generalising the VM, after
+  which PowerShell Direct can't sign in again, so the harness can't collect the transcript.
+  Use it for Check, Apply and InPlace runs; test sysprep endings with `-KeepVm` and VMConnect.
 - **Out of reach in a standalone VM:** `avd-hybrid` needs a real Azure host pool and an
   attended sign-in; `hyperv-cluster` needs HPE hardware and a cluster; the `windows-build`
   domain join needs AD; HPE SPP/iLO steps in `hyperv-standalone` need real ProLiant hardware.
