@@ -6,6 +6,9 @@ All notable changes to `Prep-Windows.ps1` (from v2.0) and, before it, `Prep-W11.
 
 _Work in progress on the `develop` branch. `$ScriptVersion` is `2.1.0-dev` here; the download one-liners point at `/develop/`. On the next release cut these revert to `/main/` and `$ScriptVersion` drops the `-dev` suffix._
 
+### Changed
+- **Static checks pass (no behaviour change).** The repository's new lint check (`tests/Test-Static.ps1`) flagged four deliberate patterns. Three are now suppressed in the script, each with its reason: the plain-text password `Set-TemplateAutoLogon` writes to Winlogon, stage 2 turning the saved domain-join password back into a credential, and the `Write-Warning` override that copies warnings into the ticket notes. The consumer-app removal loop uses `foreach` instead of `ForEach-Object`, which the check misread; it removes the same apps. Checked before and after on a Windows Server 2025 VM (`-Target Existing -Mode Check`) and a Windows 11 VM (`-Target W11 -Mode InPlace`).
+
 ## [v2.0.2] - 2026-12-14
 
 ### Fixed
