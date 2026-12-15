@@ -45,11 +45,13 @@ from Claude won't be killed and rolled back again. Until then, run it yourself.
    remove the old `clean` checkpoint and take it again.
 6. **Save the VM's admin credential** for the harness, in your own PowerShell. Type the
    password at the prompt yourself; it is encrypted for your Windows account only and kept
-   outside the repository:
+   outside the repository. Use the local admin account you actually sign in with: on
+   Windows 11 the built-in `Administrator` is disabled, so use the account made at setup
+   (Server's `Administrator` is fine).
 
    ```powershell
    New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\ArcVmTest" | Out-Null
-   Get-Credential -UserName 'Administrator' -Message 'ArcScriptTest local admin' |
+   Get-Credential -UserName '<local admin>' -Message 'ArcScriptTest local admin' |
        Export-Clixml "$env:LOCALAPPDATA\ArcVmTest\ArcScriptTest.cred.xml"
    ```
 

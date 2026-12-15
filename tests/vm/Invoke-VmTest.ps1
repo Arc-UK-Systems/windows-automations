@@ -111,15 +111,23 @@ function Restore-Clean {
 function Wait-Guest([int]$Seconds) {
     # Waits until PowerShell Direct answers, and returns a session.
     $deadline = (Get-Date).AddSeconds($Seconds)
+    $lastError = ''; $lastShown = [datetime]::MinValue
     while ((Get-Date) -lt $deadline) {
         if ((Get-VM -Name $VMName).State -eq 'Off') { Start-VM -Name $VMName }
         try {
             $s = New-PSSession -VMName $VMName -Credential $cred -ErrorAction Stop
             if (Invoke-Command -Session $s -ScriptBlock { $true }) { return $s }
         }
-        catch { Start-Sleep -Seconds 10 }
+        catch {
+            # Say why once a minute, so a wrong user name or password shows up early.
+            if ($_.Exception.Message -ne $lastError -or ((Get-Date) - $lastShown).TotalSeconds -ge 60) {
+                Write-Host "  waiting for PowerShell Direct: $($_.Exception.Message.Trim())" -ForegroundColor DarkYellow
+                $lastError = $_.Exception.Message; $lastShown = Get-Date
+            }
+            Start-Sleep -Seconds 10
+        }
     }
-    throw "PowerShell Direct to '$VMName' did not answer within $Seconds s."
+    throw "PowerShell Direct to '$VMName' did not answer within $Seconds s. Last error: $lastError"
 }
 
 $outcome  = 'not run'
