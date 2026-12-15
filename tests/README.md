@@ -8,7 +8,10 @@ Two tiers. Neither runs the scripts on your own machine.
 
 1. **Parse:** each file must parse under Windows PowerShell 5.1, the version the scripts target.
 2. **Lint:** PSScriptAnalyzer with [`PSScriptAnalyzerSettings.psd1`](PSScriptAnalyzerSettings.psd1),
-   including syntax that 5.1 rejects. Errors fail the check; warnings are reported only, for now.
+   including syntax that 5.1 rejects. Any error or warning fails the check. If a finding
+   is deliberate, suppress it where it is with its reason
+   (`[Diagnostics.CodeAnalysis.SuppressMessageAttribute('<rule>', '', Justification = '<why>')]`)
+   rather than excluding the rule for the whole repository.
 3. **Shared blocks:** the helper blocks duplicated across the `hyperv-standalone` scripts must
    be identical.
 

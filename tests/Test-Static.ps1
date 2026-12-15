@@ -7,8 +7,9 @@
 
     1. Parse    - every tracked .ps1/.psm1/.psd1 file is parsed with the PowerShell parser.
                   Any parse error fails the run.
-    2. Lint     - PSScriptAnalyzer with tests/PSScriptAnalyzerSettings.psd1. Error-severity
-                  findings fail the run; warnings are reported but do not (yet) fail it.
+    2. Lint     - PSScriptAnalyzer with tests/PSScriptAnalyzerSettings.psd1. Any finding,
+                  error or warning, fails the run. Deliberate patterns are suppressed in
+                  the script with their reason, or excluded in the settings file.
                   Skipped with a notice if PSScriptAnalyzer is not installed, unless
                   -RequireAnalyzer is given (CI gives it).
     3. Shared   - the helper blocks that must stay identical across the hyperv-standalone
@@ -109,8 +110,8 @@ else {
             }
         }
     }
-    if ($lintErrors) { $failed = $true }
-    $colour = if ($lintErrors) { 'Red' } elseif ($lintWarnings) { 'Yellow' } else { 'Green' }
+    if ($lintErrors -or $lintWarnings) { $failed = $true }
+    $colour = if ($lintErrors -or $lintWarnings) { 'Red' } else { 'Green' }
     Write-Host "  $lintErrors error(s), $lintWarnings warning(s)" -ForegroundColor $colour
 }
 
