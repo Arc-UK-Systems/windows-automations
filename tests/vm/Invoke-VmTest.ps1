@@ -34,8 +34,8 @@
 .PARAMETER Checkpoint
     The clean checkpoint to revert to before and after the run. Default: clean.
 
-.PARAMETER CredentialPath
-    The VM's local administrator credential, saved by you with Export-Clixml (see README).
+.PARAMETER LoginFile
+    The VM's local administrator login, saved by you with Export-Clixml (see README).
     Default: %LOCALAPPDATA%\ArcVmTest\<VMName>.cred.xml
 
 .PARAMETER TimeoutMinutes
@@ -66,7 +66,7 @@ param(
     [hashtable]$Arguments = @{},
     [string]$VMName = 'ArcScriptTest',
     [string]$Checkpoint = 'clean',
-    [string]$CredentialPath,
+    [string]$LoginFile,
     [ValidateRange(1, 600)][int]$TimeoutMinutes = 60,
     [switch]$Attended,
     [switch]$KeepVm
@@ -86,12 +86,12 @@ $scriptRel  = $scriptFull.Substring($repoRoot.Length).TrimStart('\')
 $toolFolder = $scriptRel.Split('\')[0]
 if ($toolFolder -in @('tests', '.github', '.git')) { throw "Not a tool script: $scriptRel" }
 
-if (-not $CredentialPath) { $CredentialPath = Join-Path $env:LOCALAPPDATA "ArcVmTest\$VMName.cred.xml" }
-if (-not (Test-Path -LiteralPath $CredentialPath)) {
-    throw "No saved credential at $CredentialPath. Save the VM's local admin once (see tests\vm\README.md)."
+if (-not $LoginFile) { $LoginFile = Join-Path $env:LOCALAPPDATA "ArcVmTest\$VMName.cred.xml" }
+if (-not (Test-Path -LiteralPath $LoginFile)) {
+    throw "No saved credential at $LoginFile. Save the VM's local admin once (see tests\vm\README.md)."
 }
-$cred = Import-Clixml -LiteralPath $CredentialPath
-if ($cred -isnot [System.Management.Automation.PSCredential]) { throw "$CredentialPath does not hold a credential." }
+$cred = Import-Clixml -LiteralPath $LoginFile
+if ($cred -isnot [System.Management.Automation.PSCredential]) { throw "$LoginFile does not hold a credential." }
 
 $vm = Get-VM -Name $VMName
 if (-not (Get-VMSnapshot -VM $vm -Name $Checkpoint -ErrorAction SilentlyContinue)) {
@@ -143,8 +143,8 @@ try {
     # ---- 3. copy the tool folder in ----------------------------------------------
     Write-Step "Copying $toolFolder into the VM"
     Invoke-Command -Session $session -ScriptBlock {
-        param($root) New-Item -ItemType Directory -Path $root -Force | Out-Null
-    } -ArgumentList $guestRoot
+        New-Item -ItemType Directory -Path $using:guestRoot -Force | Out-Null
+    }
     Copy-Item -Path (Join-Path $repoRoot $toolFolder) -Destination $guestRoot -ToSession $session -Recurse -Force
 
     # ---- 4. run it inside the VM ---------------------------------------------------
@@ -211,7 +211,7 @@ try {
     if ($session) { Remove-PSSession $session -ErrorAction SilentlyContinue }
     $session = Wait-Guest 900
     foreach ($src in @($transcript, 'C:\ArcLogs')) {
-        $exists = Invoke-Command -Session $session -ScriptBlock { param($p) Test-Path $p } -ArgumentList $src
+        $exists = Invoke-Command -Session $session -ScriptBlock { Test-Path $using:src }
         if ($exists) { Copy-Item -Path $src -Destination $resultsDir -FromSession $session -Recurse -Force }
     }
 }

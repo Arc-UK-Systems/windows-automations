@@ -17,6 +17,12 @@
         'PSUseSingularNouns'
         # The scripts are kept ASCII without a BOM, as the irm one-liners fetch them.
         'PSUseBOMForUnicodeEncodedFile'
+        # House style: best-effort calls whose failure doesn't matter, such as
+        # try { Stop-Transcript } catch { } during cleanup (93 of them at the time).
+        'PSAvoidUsingEmptyCatchBlock'
+        # Can't see a script parameter used inside the script's own functions, so
+        # every finding in this repo was wrong (-SettingsShare, -MediaPath, -Path ...).
+        'PSReviewUnusedParameter'
     )
 
     Rules        = @{

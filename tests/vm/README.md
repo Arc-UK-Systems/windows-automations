@@ -73,7 +73,7 @@ Results go to `tests\vm\results\<time>-<script>\` (git-ignored):
 - `transcript.txt`: everything the script printed
 - `ArcLogs\`: the script's own logs from `C:\ArcLogs` in the VM
 
-Options: `-VMName`, `-Checkpoint`, `-TimeoutMinutes` (default 60), and `-KeepVm` to leave the
+Options: `-VMName`, `-Checkpoint`, `-LoginFile` (another saved login), `-TimeoutMinutes` (default 60), `-Attended`, and `-KeepVm` to leave the
 VM running afterwards so you can look around in VMConnect; revert it yourself when done.
 
 ## What it can and can't test
