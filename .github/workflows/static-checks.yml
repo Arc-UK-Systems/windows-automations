@@ -1,0 +1,34 @@
+# Parse, lint and shared-block checks for every PowerShell script (tests/Test-Static.ps1).
+# Runs on GitHub-hosted runners only. This repository is public, so no self-hosted runner:
+# a fork's pull request could otherwise run its own code on our machines. The VM tests
+# (tests/vm) are run by hand on an Arc laptop, never from Actions.
+name: static-checks
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  static:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      # Windows PowerShell 5.1, the version the scripts target. pwsh 7 would accept
+      # syntax (??, ternaries, &&) that 5.1 rejects.
+      - name: Static checks (Windows PowerShell 5.1)
+        shell: powershell
+        run: |
+          if (-not (Get-Module -ListAvailable PSScriptAnalyzer)) {
+            Install-Module PSScriptAnalyzer -Scope CurrentUser -Force -SkipPublisherCheck
+          }
+          .\tests\Test-Static.ps1 -RequireAnalyzer
+          exit $LASTEXITCODE

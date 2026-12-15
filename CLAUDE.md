@@ -35,7 +35,15 @@ This repository is public. Never commit credentials, API keys, connection string
 - Before committing, check the diff for accidental secrets; if any are found, stop and remove them rather than committing.
 - Use placeholder values (e.g. `<API_KEY>`, `<TENANT_ID>`) in examples and documentation.
 
+## Testing
+
+See `tests/README.md`. Two tiers:
+
+- **Static checks** (`tests/Test-Static.ps1`): parse under Windows PowerShell 5.1, PSScriptAnalyzer with `tests/PSScriptAnalyzerSettings.psd1`, and the `hyperv-standalone` shared-block comparison. Nothing is executed. GitHub Actions runs it on every push to `main`/`develop` and every pull request (`.github/workflows/static-checks.yml`, GitHub-hosted runners only: the repo is public, so never add a self-hosted runner). Read results from the workflow run; a change isn't done until it passes.
+- **VM tests** (`tests/vm/Invoke-VmTest.ps1`): run a script inside the Hyper-V VM `ArcScriptTest`, reverted to its `clean` checkpoint before and after; results in `tests/vm/results/` (git-ignored). See `tests/vm/README.md`.
+
+**Never run the repository's scripts, `Test-Static.ps1` or the VM harness on the user's machine from Claude Code** until the user confirms the SentinelOne team has cleared it. On 2026-12-14 SentinelOne killed and rolled back Claude-launched PowerShell running these scripts' embedded .NET (`Add-Type`) code. Until then: write the change, let CI run the static checks, and give the user the harness command to run themselves.
+
 ## Notes for future work
 
-- Once code is added, update this file with actual build/lint/test commands and a description of the architecture — do not rely on this placeholder section.
 - Licensed under GPLv3 (see `LICENSE`); keep this in mind when adding dependencies or third-party code.
