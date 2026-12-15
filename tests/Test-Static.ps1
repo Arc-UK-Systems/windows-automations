@@ -57,8 +57,9 @@ if (-not $Path) { $Path = @($repoRoot) }
 $files = foreach ($p in $Path) {
     $item = Get-Item -LiteralPath $p
     if ($item.PSIsContainer) {
-        Get-ChildItem -LiteralPath $item.FullName -Recurse -File -Include '*.ps1', '*.psm1', '*.psd1' |
-            Where-Object { $_.FullName -notmatch '[\\/](\.git|\.claude)[\\/]' }
+        # Filter on Extension: Windows PowerShell 5.1 ignores -Include with -LiteralPath.
+        Get-ChildItem -LiteralPath $item.FullName -Recurse -File |
+            Where-Object { $_.Extension -in '.ps1', '.psm1', '.psd1' -and $_.FullName -notmatch '[\\/](\.git|\.claude)[\\/]' }
     }
     else { $item }
 }
