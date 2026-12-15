@@ -2,3 +2,7 @@
 *.log
 *.LOG
 NetSetup.LOG
+
+# AVD Hybrid: real config holds tenant/subscription IDs and resource names - only the example is committed
+avd-hybrid/*.json
+!avd-hybrid/avd-hybrid.config.example.json
