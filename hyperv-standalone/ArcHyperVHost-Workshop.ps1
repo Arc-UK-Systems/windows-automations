@@ -131,11 +131,11 @@ function Read-Value {
 }
 
 function Read-Secret {
-    param([string]$Prompt, [switch]$Confirm)
+    param([string]$Prompt, [switch]$Twice)   # -Twice: ask again to confirm
     while ($true) {
         $a = Read-Host "  $Prompt (input hidden)" -AsSecureString
         if ($a.Length -eq 0) { Write-Host '  Nothing entered.' -ForegroundColor Yellow; continue }
-        if (-not $Confirm) { return $a }
+        if (-not $Twice) { return $a }
         $b = Read-Host '  Again to confirm (input hidden)' -AsSecureString
         if ((ConvertFrom-Secure $a) -ceq (ConvertFrom-Secure $b)) { return $a }
         Write-Host '  They do not match - try again.' -ForegroundColor Yellow
@@ -1013,7 +1013,7 @@ function Invoke-Hpe {
         try {
             if (Confirm-Action 'Set a new iLO Administrator password now (the factory password is on the pull-out tag)') {
                 $user = Read-Value 'iLO account to change' 'Administrator' { param($v) $v -match '\S' }
-                $pw = ConvertFrom-Secure (Read-Secret "New password for iLO account '$user'" -Confirm)
+                $pw = ConvertFrom-Secure (Read-Secret "New password for iLO account '$user'" -Twice)
                 try {
                     # Passed as an argument (the only way ilorest takes it) - visible on this
                     # process's command line for the call. Never echoed or written to disk.

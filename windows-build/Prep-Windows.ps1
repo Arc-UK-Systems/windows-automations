@@ -132,6 +132,9 @@
 #>
 
 #Requires -RunAsAdministrator
+# Stage 2 turns the domain-join password, saved DPAPI-protected by stage 1, back into a
+# credential (ConvertTo-SecureString -AsPlainText, at the -Resume start).
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingConvertToSecureStringWithPlainText', '', Justification = 'Rebuilds the DPAPI-saved domain-join credential in stage 2')]
 param(
     [ValidateSet('W11', 'RDSH', 'Server', 'Existing')]
     [string]$Target,
@@ -215,6 +218,7 @@ function Complete-Run {
 # called Write-Warning takes precedence over the cmdlet within this script.)
 # Input-retry warnings call the cmdlet directly so they stay out of the notes.
 function Write-Warning {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidOverwritingBuiltInCmdlets', '', Justification = 'Deliberate: every warning also goes into the ticket notes')]
     param([Parameter(Position = 0)][string]$Message)
     Microsoft.PowerShell.Utility\Write-Warning -Message $Message
     Add-TicketNote "WARNING: $($Message.Trim())"
@@ -977,6 +981,9 @@ function Register-StageTwo {
 function Set-TemplateAutoLogon {
     # TEMPORARY one-shot auto-logon so stage 2 starts with nobody at the console.
     # Scrubbed by Clear-TemplateAutoLogon at the very start of stage 2.
+    # Winlogon's DefaultPassword only takes plain text, hence the suppressions.
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingUsernameAndPasswordParams', '', Justification = 'Winlogon auto-logon needs the plain-text password')]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingPlainTextForPassword', '', Justification = 'Winlogon auto-logon needs the plain-text password')]
     param([string]$User, [string]$PlainPassword)
     Set-ItemProperty -Path $WinlogonKey -Name AutoAdminLogon    -Value '1'
     Set-ItemProperty -Path $WinlogonKey -Name DefaultUserName   -Value $User
@@ -2063,10 +2070,10 @@ if ($IsW11) {
     $provisionedNow = Get-AppxProvisionedPackage -Online
     foreach ($app in $Bloat) {
         $hit = $false
-        $provisionedNow | Where-Object DisplayName -eq $app | ForEach-Object {
-            Remove-AppxProvisionedPackage -Online -PackageName $_.PackageName -ErrorAction SilentlyContinue | Out-Null; $hit = $true }
-        Get-AppxPackage -AllUsers -Name $app -ErrorAction SilentlyContinue | ForEach-Object {
-            Remove-AppxPackage -Package $_.PackageFullName -AllUsers -ErrorAction SilentlyContinue; $hit = $true }
+        foreach ($pkg in @($provisionedNow | Where-Object DisplayName -eq $app)) {
+            Remove-AppxProvisionedPackage -Online -PackageName $pkg.PackageName -ErrorAction SilentlyContinue | Out-Null; $hit = $true }
+        foreach ($pkg in @(Get-AppxPackage -AllUsers -Name $app -ErrorAction SilentlyContinue)) {
+            Remove-AppxPackage -Package $pkg.PackageFullName -AllUsers -ErrorAction SilentlyContinue; $hit = $true }
         if ($hit) { Write-Host "  removed: $app"; $removedApps += $app }
     }
     Add-TicketNote $(if ($removedApps) { "Consumer apps removed ($($removedApps.Count)): $($removedApps -join ', ')." } else { 'Consumer apps - none present to remove.' })

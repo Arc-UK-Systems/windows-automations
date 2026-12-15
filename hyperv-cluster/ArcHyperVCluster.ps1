@@ -1848,7 +1848,7 @@ function Invoke-ClusterBaseline {
     else { Add-Result WARN 'Quorum witness' "$($q.QuorumType) with no witness - add a file share or cloud witness (critical on a 2-node cluster)" }
     try {
         Import-Module ClusterAwareUpdating -ErrorAction Stop
-        $cau = Get-CauClusterRole -ClusterName $cl.Name -ErrorAction Stop
+        $null = Get-CauClusterRole -ClusterName $cl.Name -ErrorAction Stop   # throws if there's no CAU role
         Add-Result PASS 'Cluster-Aware Updating' 'Self-updating role configured'
     } catch { Add-Result INFO 'Cluster-Aware Updating' 'No self-updating CAU role (fine if patching is done another way)' }
     foreach ($n in Get-ClusterNode -Cluster $cl.Name) { Add-Result $(if ("$($n.State)" -eq 'Up') { 'PASS' } else { 'WARN' }) "Node $($n.Name)" "$($n.State)" }
