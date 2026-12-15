@@ -157,7 +157,8 @@ try {
         Stop-Job $job
     }
     elseif ($job.State -eq 'Completed') {
-        $exitCode = @(Receive-Job $job -ErrorAction SilentlyContinue)[-1]
+        # [int]: a value back from a remote session carries PSComputerName and the like.
+        $exitCode = [int]"$(@(Receive-Job $job -ErrorAction SilentlyContinue)[-1])"
         $outcome  = if ($exitCode -eq 0) { 'passed' } else { "failed (exit $exitCode)" }
     }
     else {
