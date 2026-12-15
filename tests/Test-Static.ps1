@@ -45,11 +45,11 @@ function Write-Section([string]$Title) { Write-Host ''; Write-Host "== $Title" -
 $inCi = [bool]$env:GITHUB_ACTIONS
 function Write-Finding([string]$Level, [string]$File, [int]$Line, [string]$Message) {
     $rel = $File.Substring($repoRoot.Length).TrimStart('\', '/') -replace '\\', '/'
+    # GitHub shows at most 10 warning annotations per step, so in CI the finding is
+    # also printed as plain text, where the log keeps every one with its file and line.
     if ($inCi) { Write-Host "::$Level file=$rel,line=$Line::$Message" }
-    else {
-        $colour = if ($Level -eq 'error') { 'Red' } else { 'Yellow' }
-        Write-Host ("  {0}:{1}  {2}" -f $rel, $Line, $Message) -ForegroundColor $colour
-    }
+    $colour = if ($Level -eq 'error') { 'Red' } else { 'Yellow' }
+    Write-Host ("  {0} {1}:{2}  {3}" -f $Level.ToUpper(), $rel, $Line, $Message) -ForegroundColor $colour
 }
 
 # ---- files to check -------------------------------------------------------------
