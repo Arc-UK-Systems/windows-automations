@@ -4,6 +4,18 @@ All notable changes to the avd-hybrid scripts. Each script has its own version.
 
 ## Install-AvdHybridSessionHost.ps1
 
+### [v0.5.1] - 2026-12-16
+
+#### Added
+- **Moves a host to another host pool** (`0.5.0-dev`). AVD has no move for a session host; the documented route is remove, then register again with the new pool's token. When the chosen pool isn't the one in the agent's `HostPoolId` and that old pool still lists this computer as a session host, the run is a move: it shows both pools and asks (default No; an unattended run needs the new `-MoveHostPool` switch, which also skips the question). A declined move changes nothing and doesn't save the new pool (settings are now saved after this check). A new step 8 puts the host in drain mode in the old pool, waits for its sessions to end without ever logging users off (an unattended run stops, leaving it draining), and removes it from the old pool. It runs before the registration token is fetched (now step 9), so a long wait can't leave the token to expire, and any failed lookup in the old pool stops the run instead of reading as "no sessions". After the extension succeeds, if the agent still records the old pool after 5 minutes, it is re-registered the documented way for a bad token (new token in `RegistrationToken`, `IsRegistered` = 0, restart `RDAgentBootLoader`); Microsoft documents no pool change for hybrid hosts. A `HostPoolId` carried over from an image (the recorded pool doesn't list the machine, or isn't in the subscription) isn't treated as a move: nothing is asked or removed, only the agent is rebound. Later steps renumbered 9-12.
+
+#### Changed
+- **Host pool move re-registers the agent after 1 minute, not 5** (`0.5.1-dev`), from the first real move. The reinstalled extension didn't move the AVD agent: 5 minutes after it succeeded, the agent still recorded the old pool. The registry re-registration (new token, `IsRegistered` = 0, restart `RDAgentBootLoader`) is what moved it, and the host was `Available` in the new pool about 20 seconds later, gone from the old pool and allowing new sessions. The agent now gets a minute in case a later extension version rebinds it, and the wait prints one line instead of one every 20 seconds. README records the finding.
+- **Registration check also matches the pool** (`0.5.0-dev`). Step 12 counts the host as registered only when the agent's `HostPoolId`, if set, is the target pool's, so an `IsRegistered` = 1 left from another pool no longer reads as success.
+
+#### Fixed
+- **No `TerminatingError(): "The pipeline has been stopped."` in the transcript** (`0.5.1-dev`). Finding this machine's session host, and the old host pool, used `| Select-Object -First 1` on the cmdlet's output; in Windows PowerShell 5.1 that stops the cmdlet and the transcript logs it as an error, though the run was unaffected. They now filter the full list and take the first match.
+
 ### [v0.4.0] - 2026-12-15
 
 #### Added
