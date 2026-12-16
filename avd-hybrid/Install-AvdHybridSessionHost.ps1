@@ -88,7 +88,7 @@ param(
     [switch]$MoveHostPool
 )
 
-$ScriptVersion = '0.5.0-dev'
+$ScriptVersion = '0.5.1-dev'
 
 $LogRoot = "$env:SystemDrive\ArcLogs\AvdHybrid"
 New-Item -ItemType Directory -Path $LogRoot -Force | Out-Null
@@ -543,12 +543,14 @@ foreach ($k in $RequiredKeys + 'ProxyUrl') {
 # '<pool>/<fqdn>'; match on the short computer name. -Strict makes a failed
 # query stop the run: where the answer decides whether a host is removed, an
 # error must not read as "not there".
+# Not '| Select-Object -First 1': in Windows PowerShell 5.1 that stops the
+# cmdlet feeding it, and the transcript logs the stop as
+# 'TerminatingError(): "The pipeline has been stopped."'. Same for host pools below.
 function Get-PoolSessionHost {
     param([string]$ResourceGroup, [string]$PoolName, [switch]$Strict)
     $ea = if ($Strict) { 'Stop' } else { 'SilentlyContinue' }
-    Get-AzWvdSessionHost -ResourceGroupName $ResourceGroup -HostPoolName $PoolName -ErrorAction $ea |
-        Where-Object { ((($_.Name -split '/')[-1]) -split '\.')[0] -eq $env:COMPUTERNAME } |
-        Select-Object -First 1
+    $all = @(Get-AzWvdSessionHost -ResourceGroupName $ResourceGroup -HostPoolName $PoolName -ErrorAction $ea)
+    @($all | Where-Object { ((($_.Name -split '/')[-1]) -split '\.')[0] -eq $env:COMPUTERNAME })[0]
 }
 
 function Get-LocalHostPoolId {
@@ -576,7 +578,8 @@ $OldPoolHasHost = $false
 
 if ($IsMove) {
     Write-Step "Checking the host pool this machine was registered to"
-    $OldPool = Get-AzWvdHostPool -ErrorAction Stop | Where-Object { $_.ObjectId -eq $PriorHostPoolId } | Select-Object -First 1
+    $allPools = @(Get-AzWvdHostPool -ErrorAction Stop)
+    $OldPool  = @($allPools | Where-Object { $_.ObjectId -eq $PriorHostPoolId })[0]
     if ($OldPool) {
         $OldPoolRG      = Get-RgFromId $OldPool.Id
         $OldPoolHasHost = [bool](Get-PoolSessionHost $OldPoolRG $OldPool.Name -Strict)
@@ -961,20 +964,25 @@ if ($ext.ProvisioningState -ne 'Succeeded') {
 
 Write-Host "    Extension state: Succeeded"
 
-# 11b. Host pool move: the reinstalled extension may leave the AVD agent bound to
-#      the old pool (IsRegistered = 1 with the old HostPoolId): Microsoft documents
-#      no pool change for hybrid hosts. Give the extension time to rebind it;
-#      if it still holds the old pool, re-register it the documented way: the new
-#      pool's token in RegistrationToken, IsRegistered = 0, restart the boot loader.
+# 11b. Host pool move: the reinstalled extension leaves the AVD agent bound to
+#      the old pool (IsRegistered = 1 with the old HostPoolId). Seen on the first
+#      real move (0.5.0-dev): the agent still held the old pool 5 minutes after
+#      the extension succeeded, and this re-registration is what moved it; the
+#      host was Available in the new pool about 20 seconds later. Microsoft
+#      documents no pool change for hybrid hosts, so the agent gets a minute in
+#      case a later extension version does rebind it, then is re-registered the
+#      documented way: the new pool's token in RegistrationToken, IsRegistered = 0,
+#      restart the boot loader. The extension is still reinstalled first, so its
+#      settings in Azure carry the new pool's token, not the old one.
 if ($IsMove) {
     Write-Step "Checking the local AVD agent is bound to $HostPoolName"
-    $deadline = (Get-Date).AddMinutes(5)
+    $deadline = (Get-Date).AddMinutes(1)
     do {
         $localPool = Get-LocalHostPoolId
-        if ($localPool -eq $TargetPool.ObjectId) { break }
-        Write-Host "    Agent HostPoolId: $(if ($localPool) { if ($localPool -eq $PriorHostPoolId) { 'old pool' } else { $localPool } } else { '-' })"
-        Start-Sleep -Seconds 20
-    } while ((Get-Date) -lt $deadline)
+        if ($localPool -eq $TargetPool.ObjectId -or (Get-Date) -ge $deadline) { break }
+        Start-Sleep -Seconds 15
+    } while ($true)
+    Write-Host "    Agent HostPoolId: $(if (-not $localPool) { '-' } elseif ($localPool -eq $TargetPool.ObjectId) { 'this pool' } elseif ($localPool -eq $PriorHostPoolId) { 'old pool' } else { $localPool })"
 
     if ($localPool -eq $TargetPool.ObjectId) {
         Write-Host "    Bound to $HostPoolName"

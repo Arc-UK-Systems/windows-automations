@@ -216,7 +216,7 @@ registration token is never printed.
 10. Removes any existing CloudDeviceExtension, including `-Test` variants, from
     ARM and from the local agent, and waits for ARM to confirm the delete.
 11. Installs the extension and waits for `Succeeded` or `Failed`. If the local
-    AVD agent was registered to another pool and still is after 5 minutes, it
+    AVD agent was registered to another pool and still is a minute later, it
     is re-registered with the new pool's token.
 12. Confirms registration: waits (up to 10 minutes) for the machine to show in
     the host pool's session hosts as `Available` and for the local agent's
@@ -246,11 +246,19 @@ computer as a session host. Run the one-liner as normal and pick the new pool
 4. It removes the session host from the old pool, then reinstalls the extension
    with the new pool's token (steps 9 to 11). Any failed lookup in the old pool
    stops the run rather than being read as "no sessions" or "not there".
-5. If the AVD agent still records the old pool 5 minutes after the extension
-   succeeds, the script writes the new pool's token to `RegistrationToken`, sets
-   `IsRegistered` to 0 and restarts `RDAgentBootLoader`, the same as the
-   `INVALID_REGISTRATION_TOKEN` fix below. Microsoft documents no pool change
-   for hybrid hosts, so this covers the extension not rebinding the agent itself.
+5. It re-registers the AVD agent: it writes the new pool's token to
+   `RegistrationToken`, sets `IsRegistered` to 0 and restarts
+   `RDAgentBootLoader`, the same as the `INVALID_REGISTRATION_TOKEN` fix below.
+   It gives the agent a minute first, in case the extension rebinds it.
+
+   **The extension doesn't move the agent.** On the first real move, the agent
+   still recorded the old pool 5 minutes after the extension reinstalled
+   successfully. The re-registration is what moved it: the host was `Available`
+   in the new pool about 20 seconds later, the old pool no longer listed it,
+   and it allowed new sessions. The extension is still reinstalled first, so its
+   settings in Azure carry the new pool's token rather than the old one.
+   Microsoft documents no pool change for hybrid hosts. A whole move takes
+   about 15 minutes, most of it the extension reinstall.
 
 Limits:
 
