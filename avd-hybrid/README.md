@@ -133,6 +133,7 @@ then shows every value and lets you change any of them before Azure is changed.
 | `ProxyUrl` | No | Proxy for the Connected Machine agent |
 | `ArcMachine` | No | Parameter only; defaults to the computer name |
 | `-UseServicePrincipal` | No | Parameter only, for unattended runs. The app ID is saved; the client secret is asked for every time and never saved |
+| `-MoveHostPool` | No | Parameter only. Moves a machine registered to another host pool without asking; an unattended move needs it. See [Moving a host to another host pool](#moving-a-host-to-another-host-pool) |
 
 Where each value comes from, highest first:
 
@@ -208,15 +209,62 @@ registration token is never printed.
    rather than AwaitingConnection, then checks region and system-assigned
    managed identity. The `azcmagent connect` output is written to the log.
 7. Checks the extension is published in the region.
-8. Gets a host pool registration token.
-9. Removes any existing CloudDeviceExtension, including `-Test` variants, from
-   ARM and from the local agent, and waits for ARM to confirm the delete.
-10. Installs the extension and waits for `Succeeded` or `Failed`.
-11. Confirms registration: waits (up to 10 minutes) for the machine to show in
+8. Only when moving from another host pool: drains the machine in the old pool,
+   waits for its sessions to end and removes it from the old pool. See below.
+9. Gets a host pool registration token. This comes after step 8 so a long wait
+   for sessions can't leave the token to expire before the install.
+10. Removes any existing CloudDeviceExtension, including `-Test` variants, from
+    ARM and from the local agent, and waits for ARM to confirm the delete.
+11. Installs the extension and waits for `Succeeded` or `Failed`. If the local
+    AVD agent was registered to another pool and still is after 5 minutes, it
+    is re-registered with the new pool's token.
+12. Confirms registration: waits (up to 10 minutes) for the machine to show in
     the host pool's session hosts as `Available` and for the local agent's
-    `IsRegistered` to be 1. Only then does the last line say "registered". If
-    not, it says "registration not confirmed" and prints the commands to find
-    out why. `Succeeded` on the extension alone only means it installed.
+    `IsRegistered` to be 1 with this pool's `HostPoolId`. Only then does the
+    last line say "registered". If not, it says "registration not confirmed"
+    and prints the commands to find out why. `Succeeded` on the extension alone
+    only means it installed.
+
+### Moving a host to another host pool
+
+AVD has no "move" for a session host. Microsoft's documented route is to remove
+the host from its pool and register it again with a registration token from
+the new pool. The script does this when the pool chosen for the run isn't the
+one the machine is registered to (`HostPoolId` under
+`HKLM:\SOFTWARE\Microsoft\RDInfraAgent`) and that old pool still lists this
+computer as a session host. Run the one-liner as normal and pick the new pool
+(option 2 on the settings screen if the old one is saved). Then:
+
+1. It shows the old and new pool and asks to go ahead (default No). A declined
+   move changes nothing and doesn't save the new pool. An unattended run stops
+   unless `-MoveHostPool` is passed; `-MoveHostPool` also skips the question.
+2. In the old pool it turns drain mode on, so no new sessions land there.
+3. It waits for the host's sessions to end. It never logs users off: an
+   attended run lists them and checks again when you press Enter; an unattended
+   run stops. Either way the host is left draining. Rerun to finish, or turn
+   drain mode off in the portal to cancel.
+4. It removes the session host from the old pool, then reinstalls the extension
+   with the new pool's token (steps 9 to 11). Any failed lookup in the old pool
+   stops the run rather than being read as "no sessions" or "not there".
+5. If the AVD agent still records the old pool 5 minutes after the extension
+   succeeds, the script writes the new pool's token to `RegistrationToken`, sets
+   `IsRegistered` to 0 and restarts `RDAgentBootLoader`, the same as the
+   `INVALID_REGISTRATION_TOKEN` fix below. Microsoft documents no pool change
+   for hybrid hosts, so this covers the extension not rebinding the agent itself.
+
+Limits:
+
+- The new pool must be in the same subscription as the Arc machine. A move to
+  another subscription or tenant needs the machine disconnected from Arc first
+  (`azcmagent disconnect`); step 5 stops the run otherwise.
+- `HostPoolId` survives sysprep, so a host built from an image that was once
+  registered records a pool it was never in. If the recorded pool doesn't list
+  this computer, or isn't in the subscription (deleted, in another one, or from
+  the image), it isn't treated as a move: nothing is asked or removed, and only
+  the agent is rebound (step 11). If such a pool does still list the machine,
+  remove it there in the portal.
+- The new pool's managed identity needs Reader on the Arc resource group, as for
+  any pool. `New-AvdHybridBackEnd.ps1` grants it for the pools it builds.
 
 ### Things that will catch you out
 
@@ -226,7 +274,7 @@ registration token is never printed.
   least 2 hours left, so several hosts can be onboarded in parallel.
 - **`-Test` extension in the image.** If a preview `CloudDeviceExtension-Test`
   is present in the gold image, every host built from it will conflict with the
-  GA extension. Step 9 removes it, but it should be removed from the image.
+  GA extension. Step 10 removes it, but it should be removed from the image.
 - **`New-AzConnectedMachineExtension` can throw `ResourceNotFound` even when the
   install worked.** The script ignores the cmdlet's error and checks the real
   state in ARM instead.

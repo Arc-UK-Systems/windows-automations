@@ -14,10 +14,16 @@
     6. Verifies the Arc resource, waits for it to report Connected, checks its
        region and system-assigned managed identity
     7. Verifies the GA CloudDeviceExtension is published in the region
-    8. Gets the host pool registration token (reuses a valid one - see README)
-    9. Cleans up any existing/stale CloudDeviceExtension (GA or -Test, ARM and local)
-   10. Installs the AVD CloudDeviceExtension and waits for a final provisioning state
-   11. Confirms the machine is in the host pool as Available (IsRegistered = 1)
+    8. Moving from another host pool: drains this host in the old pool, waits for
+       no sessions, and removes it from the old pool (asked first; unattended runs
+       need -MoveHostPool)
+    9. Gets the host pool registration token (reuses a valid one - see README)
+   10. Cleans up any existing/stale CloudDeviceExtension (GA or -Test, ARM and local)
+   11. Installs the AVD CloudDeviceExtension and waits for a final provisioning state.
+       If the local agent was registered to another pool, re-registers it with the
+       new pool's token when it is still bound to the old one
+   12. Confirms the machine is in the host pool as Available (IsRegistered = 1,
+       and the agent's HostPoolId is the new pool's)
 
 .NOTES
     Must be run elevated on the target machine.
@@ -75,10 +81,14 @@ param(
     # Optional
     [string]$ProxyUrl,
     [switch]$UseServicePrincipal,
-    [pscredential]$ServicePrincipalCredential
+    [pscredential]$ServicePrincipalCredential,
+
+    # The machine is registered to a different host pool: move it without asking.
+    # Required for an unattended move; an attended run asks instead.
+    [switch]$MoveHostPool
 )
 
-$ScriptVersion = '0.4.0-dev'
+$ScriptVersion = '0.5.0-dev'
 
 $LogRoot = "$env:SystemDrive\ArcLogs\AvdHybrid"
 New-Item -ItemType Directory -Path $LogRoot -Force | Out-Null
@@ -529,7 +539,80 @@ foreach ($k in $RequiredKeys + 'ProxyUrl') {
     if ($v -and -not (Test-SettingValue $k $v)) { throw "Value for $k is not valid: '$v'." }
 }
 
+# This machine's session host object in a pool. Session host names are
+# '<pool>/<fqdn>'; match on the short computer name. -Strict makes a failed
+# query stop the run: where the answer decides whether a host is removed, an
+# error must not read as "not there".
+function Get-PoolSessionHost {
+    param([string]$ResourceGroup, [string]$PoolName, [switch]$Strict)
+    $ea = if ($Strict) { 'Stop' } else { 'SilentlyContinue' }
+    Get-AzWvdSessionHost -ResourceGroupName $ResourceGroup -HostPoolName $PoolName -ErrorAction $ea |
+        Where-Object { ((($_.Name -split '/')[-1]) -split '\.')[0] -eq $env:COMPUTERNAME } |
+        Select-Object -First 1
+}
+
+function Get-LocalHostPoolId {
+    (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\RDInfraAgent' -Name HostPoolId -ErrorAction SilentlyContinue).HostPoolId
+}
+
+
+# ---------------------------------------------------------------------------
+# Host pool move check
+#   A session host can't be moved between pools in place: there is no move API.
+#   The documented route is to remove it from the old pool and register it again
+#   with the new pool's token. The local agent records the pool it is registered
+#   to (HostPoolId); if that isn't the chosen pool, the agent must be rebound
+#   (step 11b). It is only a real move, asked for first, when the old pool
+#   still holds a session host with this computer name: HostPoolId survives
+#   sysprep, so a host built from an image that was once registered carries a
+#   pool it was never in. Decided here, before Azure is changed; the old pool is
+#   changed at step 8.
+# ---------------------------------------------------------------------------
+$TargetPool     = Get-AzWvdHostPool -ResourceGroupName $HostPoolRG -Name $HostPoolName
+$IsMove         = [bool]($PriorHostPoolId -and $PriorHostPoolId -ne $TargetPool.ObjectId)
+$OldPool        = $null
+$OldPoolRG      = $null
+$OldPoolHasHost = $false
+
+if ($IsMove) {
+    Write-Step "Checking the host pool this machine was registered to"
+    $OldPool = Get-AzWvdHostPool -ErrorAction Stop | Where-Object { $_.ObjectId -eq $PriorHostPoolId } | Select-Object -First 1
+    if ($OldPool) {
+        $OldPoolRG      = Get-RgFromId $OldPool.Id
+        $OldPoolHasHost = [bool](Get-PoolSessionHost $OldPoolRG $OldPool.Name -Strict)
+    }
+
+    if ($OldPoolHasHost) {
+        Write-Host "    This machine is a session host in host pool $($OldPool.Name) ($OldPoolRG)."
+        Write-Host "    Moving it to $HostPoolName ($HostPoolRG): it will take no new sessions in"
+        Write-Host "    $($OldPool.Name), and be removed from it once no sessions are left."
+        if (-not $MoveHostPool) {
+            if (-not $canPrompt) {
+                throw "This machine is a session host in host pool $($OldPool.Name), not $HostPoolName. Moving it needs -MoveHostPool when no one is at the console."
+            }
+            $answer = (Read-Host "    Move this machine to $HostPoolName? [y/N]").Trim()
+            if ($answer -notmatch '^(y|yes)$') {
+                Write-Host "    Not moved, nothing changed. Rerun and pick $($OldPool.Name) to keep it where it is."
+                try { Stop-Transcript | Out-Null } catch { }
+                return
+            }
+        }
+    }
+    elseif ($OldPool) {
+        Write-Host "    The AVD agent records host pool $($OldPool.Name), which has no session host"
+        Write-Host "    named $env:COMPUTERNAME (removed already, or carried over from the image)."
+        Write-Host "    Nothing to remove; the agent is registered to $HostPoolName."
+    }
+    else {
+        Write-Host "    The AVD agent records host pool ID $PriorHostPoolId, which isn't in this"
+        Write-Host "    subscription (deleted, in another subscription, or carried over from the image)."
+        Write-Host "    The agent is registered to $HostPoolName. If that pool still lists this machine,"
+        Write-Host "    remove it there in the portal."
+    }
+}
+
 # Save the settings for the next run, readable only by Administrators and SYSTEM.
+# Saved after the move check, so a declined move doesn't save the other pool.
 # The file holds tenant/subscription IDs and resource names: not secrets, but not
 # for ordinary users either. The transcripts in the same folder get the same ACL.
 $toSave = [ordered]@{}
@@ -706,7 +789,55 @@ Write-Host "    Available (latest version $latest)"
 
 
 # ---------------------------------------------------------------------------
-# 8. AVD registration token
+# 8. Host pool move: drain and remove this host from the old pool
+#    Done before the extension is reinstalled, so the machine is never in two
+#    pools. Users are never logged off: the run waits for the sessions to end,
+#    or stops and leaves the host draining. Done before the token is fetched,
+#    so a long wait for sessions can't leave it to expire before step 11.
+# ---------------------------------------------------------------------------
+if ($OldPoolHasHost) {
+    Write-Step "Removing this machine from host pool $($OldPool.Name)"
+
+    $oldSh = Get-PoolSessionHost $OldPoolRG $OldPool.Name -Strict
+    if (-not $oldSh) {
+        Write-Host "    Not in $($OldPool.Name) any more: nothing to remove"
+    }
+    else {
+        $oldShName = ($oldSh.Name -split '/')[-1]
+        if ($oldSh.AllowNewSession) {
+            Update-AzWvdSessionHost -ResourceGroupName $OldPoolRG -HostPoolName $OldPool.Name -Name $oldShName -AllowNewSession:$false | Out-Null
+            Write-Host "    Drain mode on: no new sessions in $($OldPool.Name)"
+        }
+        else {
+            Write-Host "    Already in drain mode"
+        }
+
+        while ($true) {
+            $sessions = @(Get-AzWvdUserSession -ResourceGroupName $OldPoolRG -HostPoolName $OldPool.Name -SessionHostName $oldShName -ErrorAction Stop)
+            if (-not $sessions) { break }
+            Write-Host "    $($sessions.Count) session(s) still on this host in $($OldPool.Name):" -ForegroundColor Yellow
+            $sessions | ForEach-Object { Write-Host "      $($_.ActiveDirectoryUserName)  $($_.SessionState)" }
+            if (-not $canPrompt) {
+                throw "Sessions are still active on this host in $($OldPool.Name). It is left in drain mode; rerun once the users have signed off (or log them off in the portal)."
+            }
+            $answer = (Read-Host "    Ask them to sign off (or log them off in the portal), then press Enter to check again, or type N to stop").Trim()
+            if ($answer -match '^(n|no)$') {
+                throw "Stopped with sessions still on this host. It is left in drain mode in $($OldPool.Name); rerun to finish the move, or turn drain mode off in the portal to cancel it."
+            }
+        }
+
+        Remove-AzWvdSessionHost -ResourceGroupName $OldPoolRG -HostPoolName $OldPool.Name -Name $oldShName
+        for ($i = 1; $i -le 6 -and (Get-PoolSessionHost $OldPoolRG $OldPool.Name -Strict); $i++) { Start-Sleep -Seconds 5 }
+        if (Get-PoolSessionHost $OldPoolRG $OldPool.Name -Strict) {
+            throw "Session host $oldShName is still in $($OldPool.Name) after removal. Remove it in the portal and rerun."
+        }
+        Write-Host "    Removed from $($OldPool.Name)"
+    }
+}
+
+
+# ---------------------------------------------------------------------------
+# 9. AVD registration token
 # ---------------------------------------------------------------------------
 Write-Step "Getting host pool registration token"
 
@@ -735,11 +866,11 @@ if (-not $token) { throw "No registration token returned for host pool '$HostPoo
 
 
 # ---------------------------------------------------------------------------
-# 9. Clean up any existing CloudDeviceExtension (GA or -Test), ARM and local
+# 10. Clean up any existing CloudDeviceExtension (GA or -Test), ARM and local
 # ---------------------------------------------------------------------------
 Write-Step "Cleaning up existing CloudDeviceExtension installs"
 
-# 9a. ARM side - remove every variant and wait until ARM confirms they're gone.
+# 10a. ARM side - remove every variant and wait until ARM confirms they're gone.
 $armExts = @(Get-ArmCdeExtensions)
 foreach ($e in $armExts) {
     Write-Warning "Removing ARM extension '$($e.Name)' (state: $($e.ProvisioningState))"
@@ -760,7 +891,7 @@ if ($armExts.Count -gt 0) {
     Start-Sleep -Seconds 60
 }
 
-# 9b. Local side - anything left (e.g. a -Test extension baked into the image,
+# 10b. Local side - anything left (e.g. a -Test extension baked into the image,
 #     or a copy ARM no longer knows about) is removed directly via the agent.
 $localExts = @(Get-LocalCdeExtensions)
 foreach ($n in $localExts) {
@@ -782,7 +913,7 @@ Write-Host "    Clean"
 
 
 # ---------------------------------------------------------------------------
-# 10. Install the AVD extension and wait for a final state
+# 11. Install the AVD extension and wait for a final state
 # ---------------------------------------------------------------------------
 Write-Step "Installing $ExtName"
 
@@ -830,12 +961,49 @@ if ($ext.ProvisioningState -ne 'Succeeded') {
 
 Write-Host "    Extension state: Succeeded"
 
+# 11b. Host pool move: the reinstalled extension may leave the AVD agent bound to
+#      the old pool (IsRegistered = 1 with the old HostPoolId): Microsoft documents
+#      no pool change for hybrid hosts. Give the extension time to rebind it;
+#      if it still holds the old pool, re-register it the documented way: the new
+#      pool's token in RegistrationToken, IsRegistered = 0, restart the boot loader.
+if ($IsMove) {
+    Write-Step "Checking the local AVD agent is bound to $HostPoolName"
+    $deadline = (Get-Date).AddMinutes(5)
+    do {
+        $localPool = Get-LocalHostPoolId
+        if ($localPool -eq $TargetPool.ObjectId) { break }
+        Write-Host "    Agent HostPoolId: $(if ($localPool) { if ($localPool -eq $PriorHostPoolId) { 'old pool' } else { $localPool } } else { '-' })"
+        Start-Sleep -Seconds 20
+    } while ((Get-Date) -lt $deadline)
+
+    if ($localPool -eq $TargetPool.ObjectId) {
+        Write-Host "    Bound to $HostPoolName"
+    }
+    elseif ($localPool -ne $PriorHostPoolId) {
+        Write-Host "    Not bound to the old pool; registration is checked next"
+    }
+    elseif (-not (Get-Service RDAgentBootLoader -ErrorAction SilentlyContinue)) {
+        Write-Warning "The agent still records the old pool, but the RDAgentBootLoader service isn't installed, so it can't be re-registered here. Registration is checked next."
+    }
+    else {
+        Write-Host "    Still bound to the old pool: re-registering the agent with the token for $HostPoolName"
+        $reg = Get-AzWvdRegistrationInfo -ResourceGroupName $HostPoolRG -HostPoolName $HostPoolName
+        if (-not $reg.Token) { throw "No registration token for host pool '$HostPoolName' to re-register the agent with." }
+        Set-ItemProperty 'HKLM:\SOFTWARE\Microsoft\RDInfraAgent' -Name RegistrationToken -Value $reg.Token -Force
+        Set-ItemProperty 'HKLM:\SOFTWARE\Microsoft\RDInfraAgent' -Name IsRegistered -Value 0 -Type DWord -Force
+        $reg = $null
+        Restart-Service RDAgentBootLoader
+        Write-Host "    Token written, agent restarted"
+    }
+}
+
 
 # ---------------------------------------------------------------------------
-# 11. Confirm the host registered to the pool
+# 12. Confirm the host registered to the pool
 #     'Succeeded' means the extension installed, not that the AVD agent joined
 #     the pool. Wait for this machine to show in the pool's session hosts as
-#     Available, and for the local agent to record IsRegistered = 1.
+#     Available, and for the local agent to record IsRegistered = 1 against this
+#     pool's HostPoolId (an IsRegistered = 1 left from an old pool doesn't count).
 # ---------------------------------------------------------------------------
 Write-Step "Checking registration to host pool $HostPoolName"
 
@@ -843,22 +1011,18 @@ if ($RdshRebootExpected) {
     Write-Warning "The extension is installing the RDSH role and will reboot this machine; registration completes after that. If this window closes, check the session hosts in the portal after the reboot."
 }
 
-function Get-ThisSessionHost {
-    # Session host names are '<pool>/<fqdn>'; match on the short computer name.
-    Get-AzWvdSessionHost -ResourceGroupName $HostPoolRG -HostPoolName $HostPoolName -ErrorAction SilentlyContinue |
-        Where-Object { ((($_.Name -split '/')[-1]) -split '\.')[0] -eq $env:COMPUTERNAME } |
-        Select-Object -First 1
-}
-
 $registered = $false
 $sh         = $null
 $deadline   = (Get-Date).AddMinutes(10)
 do {
-    $local = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\RDInfraAgent' -Name IsRegistered -ErrorAction SilentlyContinue).IsRegistered
-    $sh    = Get-ThisSessionHost
-    if ($local -eq 1 -and $sh -and $sh.Status -eq 'Available') { $registered = $true; break }
+    $local     = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\RDInfraAgent' -Name IsRegistered -ErrorAction SilentlyContinue).IsRegistered
+    $localPool = Get-LocalHostPoolId
+    $poolOk    = (-not $localPool) -or ($localPool -eq $TargetPool.ObjectId)
+    $sh        = Get-PoolSessionHost $HostPoolRG $HostPoolName
+    if ($local -eq 1 -and $poolOk -and $sh -and $sh.Status -eq 'Available') { $registered = $true; break }
     $poolState = if ($sh) { $sh.Status } else { 'not in pool yet' }
-    Write-Host "    Local agent IsRegistered: $(if ($null -ne $local) { $local } else { '-' }); session host: $poolState"
+    $agentPool = if (-not $localPool) { '-' } elseif ($poolOk) { 'this pool' } else { 'another pool' }
+    Write-Host "    Local agent IsRegistered: $(if ($null -ne $local) { $local } else { '-' }), HostPoolId: $agentPool; session host: $poolState"
     Start-Sleep -Seconds 20
 } while ((Get-Date) -lt $deadline)
 
