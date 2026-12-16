@@ -88,7 +88,7 @@ param(
     [switch]$MoveHostPool
 )
 
-$ScriptVersion = '0.5.1-dev'
+$ScriptVersion = '0.5.2-dev'
 
 $LogRoot = "$env:SystemDrive\ArcLogs\AvdHybrid"
 New-Item -ItemType Directory -Path $LogRoot -Force | Out-Null

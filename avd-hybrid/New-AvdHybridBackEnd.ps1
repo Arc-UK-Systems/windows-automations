@@ -102,7 +102,7 @@ param(
     [switch]$Browser
 )
 
-$ScriptVersion = '0.2.0-dev'
+$ScriptVersion = '0.2.1-dev'
 $ScriptName    = 'New-AvdHybridBackEnd'
 
 $ErrorActionPreference = 'Stop'

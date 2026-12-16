@@ -4,23 +4,31 @@ All notable changes to the avd-hybrid scripts. Each script has its own version.
 
 ## Install-AvdHybridSessionHost.ps1
 
-### [Unreleased]
+### [v0.5.1] - 2026-12-16
 
 #### Added
 - **Moves a host to another host pool** (`0.5.0-dev`). AVD has no move for a session host; the documented route is remove, then register again with the new pool's token. When the chosen pool isn't the one in the agent's `HostPoolId` and that old pool still lists this computer as a session host, the run is a move: it shows both pools and asks (default No; an unattended run needs the new `-MoveHostPool` switch, which also skips the question). A declined move changes nothing and doesn't save the new pool (settings are now saved after this check). A new step 8 puts the host in drain mode in the old pool, waits for its sessions to end without ever logging users off (an unattended run stops, leaving it draining), and removes it from the old pool. It runs before the registration token is fetched (now step 9), so a long wait can't leave the token to expire, and any failed lookup in the old pool stops the run instead of reading as "no sessions". After the extension succeeds, if the agent still records the old pool after 5 minutes, it is re-registered the documented way for a bad token (new token in `RegistrationToken`, `IsRegistered` = 0, restart `RDAgentBootLoader`); Microsoft documents no pool change for hybrid hosts. A `HostPoolId` carried over from an image (the recorded pool doesn't list the machine, or isn't in the subscription) isn't treated as a move: nothing is asked or removed, only the agent is rebound. Later steps renumbered 9-12.
-- **Registration is confirmed, not assumed** (`0.4.0-dev`), from the first real run, whose last line said "registered to <pool>" on the strength of the extension reporting `Succeeded`, which only means it installed. A new step 11 waits up to 10 minutes for the machine to appear in the host pool's session hosts as `Available` (matched on the short computer name) and for `IsRegistered` = 1 under `HKLM:\SOFTWARE\Microsoft\RDInfraAgent`. Only then does it say "registered ... (Available)". Otherwise it ends with "registration not confirmed" and prints quote-free commands to find out why (registry, WVD-Agent events, extension logs).
-- **RDSH role check on Windows Server** (step 0, before any Azure work). If `RDS-RD-Server` is missing, an attended run offers to install it and reboot, then stops; the next run picks up the saved settings. Declined or unattended, it warns that the extension will install the role and reboot mid-install, and step 11 says so too. A role waiting for a reboot stops the run with that message.
 
 #### Changed
 - **Host pool move re-registers the agent after 1 minute, not 5** (`0.5.1-dev`), from the first real move. The reinstalled extension didn't move the AVD agent: 5 minutes after it succeeded, the agent still recorded the old pool. The registry re-registration (new token, `IsRegistered` = 0, restart `RDAgentBootLoader`) is what moved it, and the host was `Available` in the new pool about 20 seconds later, gone from the old pool and allowing new sessions. The agent now gets a minute in case a later extension version rebinds it, and the wait prints one line instead of one every 20 seconds. README records the finding.
 - **Registration check also matches the pool** (`0.5.0-dev`). Step 12 counts the host as registered only when the agent's `HostPoolId`, if set, is the target pool's, so an `IsRegistered` = 1 left from another pool no longer reads as success.
+
+#### Fixed
+- **No `TerminatingError(): "The pipeline has been stopped."` in the transcript** (`0.5.1-dev`). Finding this machine's session host, and the old host pool, used `| Select-Object -First 1` on the cmdlet's output; in Windows PowerShell 5.1 that stops the cmdlet and the transcript logs it as an error, though the run was unaffected. They now filter the full list and take the first match.
+
+### [v0.4.0] - 2026-12-15
+
+#### Added
+- **Registration is confirmed, not assumed** (`0.4.0-dev`), from the first real run, whose last line said "registered to <pool>" on the strength of the extension reporting `Succeeded`, which only means it installed. A new step 11 waits up to 10 minutes for the machine to appear in the host pool's session hosts as `Available` (matched on the short computer name) and for `IsRegistered` = 1 under `HKLM:\SOFTWARE\Microsoft\RDInfraAgent`. Only then does it say "registered ... (Available)". Otherwise it ends with "registration not confirmed" and prints quote-free commands to find out why (registry, WVD-Agent events, extension logs).
+- **RDSH role check on Windows Server** (step 0, before any Azure work). If `RDS-RD-Server` is missing, an attended run offers to install it and reboot, then stops; the next run picks up the saved settings. Declined or unattended, it warns that the extension will install the role and reboot mid-install, and step 11 says so too. A role waiting for a reboot stops the run with that message.
+
+#### Changed
 - **Waits for Arc to report Connected** before installing extensions. The first real run went on while the resource still said `AwaitingConnection` (agent version blank). Step 6 now waits up to 5 minutes and stops if it never connects.
 - **`azcmagent connect` (and `config set proxy.url`) output goes into the log**, through `Invoke-Azcm`. Called directly, a native program's output skipped the transcript, so a failed connect left no reason in the log.
 - **A region taken from the resource group's default shows as "(from resource group)"** in the settings summary, not "(entered)".
 - **The version is easier to see** (`0.3.3-dev`). The run starts with a banner (script name and version, machine, start time), the console window title shows the version and machine, the closing "Done" line repeats the version, and a run that stops on an error prints the version and log folder in red before the error, so a pasted failure says which build ran.
 
 #### Fixed
-- **No `TerminatingError(): "The pipeline has been stopped."` in the transcript** (`0.5.1-dev`). Finding this machine's session host, and the old host pool, used `| Select-Object -First 1` on the cmdlet's output; in Windows PowerShell 5.1 that stops the cmdlet and the transcript logs it as an error, though the run was unaffected. They now filter the full list and take the first match.
 - **Less noise on a first run** (`0.3.2-dev`), from the first real run. The Az modules are all installed before any is imported: importing Az.Accounts first made each later install, which pulls Az.Accounts in as a dependency, warn that Az.Accounts "is currently in use". `Update-AzConfig`'s "You may need to log in again" warnings are hidden; they don't apply to a fresh sign-in. Az.Accounts' own subscription selection at sign-in ("Retrieving subscriptions for the selection...") is now actually turned off: the check for `-LoginExperienceV2` used `Get-Command`, which doesn't see `Update-AzConfig`'s dynamic parameters, so the setting was never applied.
 - **The one-liner has no quote marks** (`0.3.1-dev`). Pasted into a VM console that types the text (Hyper-V's Type clipboard text), `"` became `~`, so `$p` was never set and the line failed with `The term '~$env:SystemDrive\...' is not recognized`. The line now builds the path with `Join-Path` and sets TLS 1.2 with `SecurityProtocol=3072`, the same as the windows-build one-liners since v2.0.1. README and script header updated.
 
@@ -35,7 +43,7 @@ All notable changes to the avd-hybrid scripts. Each script has its own version.
 
 ## New-AvdHybridBackEnd.ps1
 
-### [Unreleased]
+### [v0.2.0] - 2026-12-15
 
 #### Added
 - **Standard tags** (`0.2.0-dev`). Everything the script creates gets `Customer` (the customer code), `Solution = AVD Hybrid`, `ManagedBy = Arc (UK) Systems Ltd` and `DeployedOn`. Resources that already exist get only the standard tags they are missing (no `DeployedOn`: the real build date isn't known), reported as one "Standard tags" line and added after the same confirmation as any other change. A tag already there is never changed or removed, and a tag that can't be added only warns.
