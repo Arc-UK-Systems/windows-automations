@@ -20,9 +20,10 @@ It isn't tied to any KB or CVE. It covers Windows 10, Windows 11 and Windows Ser
 | `Active` | Repairs, and retries the updates that failed |
 
 `Active` installs only updates that have **already failed on that machine** and are still offered.
-Datto had already tried them, so this doesn't get ahead of your patch approvals. If a newer update
-has replaced the failed one, the newer one is left for the patch window. Drivers, previews, feature
-updates and Defender definitions are never touched.
+It doesn't check Datto approvals: the earlier attempt may have been Datto, a person or automatic
+updates. If a newer update has replaced the failed one, the newer one is left for the patch window.
+Drivers, previews, feature updates and Defender definitions are never touched. Failed SQL Server or
+Exchange updates can be retried, and those restart services, so run `Active` out of hours.
 
 ## How it chooses a repair
 
@@ -88,8 +89,10 @@ Datto's own status doesn't clear straight away: it is worked out again at the ne
    variables above. Set the timeout to at least 3 hours, as DISM and an install can both be slow.
 2. **Pilot:** run it with `usrBranch=develop` and `usrMode=Check` on a few devices showing an error.
    Compare the UDF with the error in the device's Activities card (StdOut).
-3. Run `Repair`, then `Active`, on the same devices out of hours. Then release to `main`.
-4. **Make it proactive:** build a device filter for the failing machines and schedule the component
+3. On a WSUS-managed device, check in the log that DISM RestoreHealth succeeds. It may look to WSUS
+   for its files and not find them there.
+4. Run `Repair`, then `Active`, on the same devices out of hours. Then release to `main`.
+5. **Make it proactive:** build a device filter for the failing machines and schedule the component
    against it. Datto's
    [Last Patch Audit Error Code](https://www.kaseya.com/platform/innovations/datto-rmm-last-patch-audit-error-code/)
    is available in custom device filters and covers failed audits. For failed installs, Datto

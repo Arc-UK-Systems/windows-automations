@@ -19,7 +19,8 @@
          errors are reported, never "repaired" with a reset or DISM.
 
     What it installs: only updates that have ALREADY failed on this machine and are still
-    offered. Anything newer is left to the Datto patch window, so approvals are respected.
+    offered, whoever started them. It does not check Datto approvals. Anything newer is left
+    to the Datto patch window.
     Drivers, previews, feature updates and Defender definitions are always left alone.
 
     Component input variables (all optional):
@@ -179,13 +180,14 @@ $ErrorInfo = @{
     '0x8024402F' = @('Network', 'download blocked, often by a web filter')
     '0x8E5E03FA' = @('Store',   'servicing error')                                            # *
 }
-# Ranges from the error reference, used when the exact code isn't above
+# Ranges from the error reference, used when the exact code isn't above. The commas matter:
+# without them PowerShell flattens the rows into one list.
 $ErrorRanges = @(
-    @('0x80244', 'Network', 'cannot talk to the update source')
-    @('0x80242', 'Cache',   'update handler error')
-    @('0x80246', 'Cache',   'download manager error')
-    @('0x80248', 'Cache',   'Windows Update data store error')
-    @('0x800736', 'Store',  'component store error')
+    @('0x80244', 'Network', 'cannot talk to the update source'),
+    @('0x80242', 'Cache',   'update handler error'),
+    @('0x80246', 'Cache',   'download manager error'),
+    @('0x80248', 'Cache',   'Windows Update data store error'),
+    @('0x800736', 'Store',  'component store error'),
     @('0x800737', 'Store',  'component store error')
 )
 
@@ -257,7 +259,7 @@ function Save-Pending($Failures) {
 function Start-Run([string]$Signature) {
     # Recorded before any repair, so a run Datto kills part-way still counts as an attempt
     $cut = (Get-Date).AddDays(-$AttemptWindowDays)
-    $script:Run = [pscustomobject]@{ Time = (Get-Date).ToString('o'); Signature = $Signature; State = 'STARTED' }
+    $script:Run = [pscustomobject]@{ Time = (Get-Date).ToString('o'); Signature = $Signature; State = 'STARTED'; Steps = '' }
     $script:State.Runs = @($script:State.Runs | Where-Object { [datetime]$_.Time -gt $cut }) + $script:Run
     Save-State
 }
@@ -265,6 +267,7 @@ function Complete-Run {
     if (-not $script:Run) { return }      # stopped before any repair
     $script:Run.Time = (Get-Date).ToString('o')
     $script:Run.State = $script:Result.State
+    $script:Run.Steps = $script:Done.Keys -join ','
     Save-State
 }
 
@@ -850,9 +853,12 @@ function Invoke-Main {
     # run DISM again on every schedule
     $lastRun = $past | Sort-Object { [datetime]$_.Time } | Select-Object -Last 1
     $retryable = $Mode -eq 'Active' -and @($open | Where-Object { $_.Status -eq 'Offered' }).Count
-    if (-not $Force -and $lastRun -and $lastRun.State -eq 'REPAIRED' -and $scan.Ok -and $store -notlike '*Repairable' -and -not $retryable -and
+    $wasRepaired = $lastRun -and ($lastRun.State -eq 'REPAIRED' -or ($lastRun.State -eq 'BLOCKED' -and $lastRun.Steps -match 'Cache|Store'))
+    if (-not $Force -and $wasRepaired -and $scan.Ok -and $store -notlike '*Repairable' -and -not $retryable -and
         -not ($newestFailure -and $newestFailure.Time -gt [datetime]$lastRun.Time)) {
-        Set-Result 'REPAIRED' "repaired $(([datetime]$lastRun.Time).ToString('dd MMM')), waiting for the next Datto patch window"
+        $when = ([datetime]$lastRun.Time).ToString('dd MMM')
+        if ($lastRun.State -eq 'BLOCKED') { Set-Result 'BLOCKED' "repaired $when but still needs hands-on: $faultText" }
+        else { Set-Result 'REPAIRED' "repaired $when, waiting for the next Datto patch window" }
         return
     }
 
