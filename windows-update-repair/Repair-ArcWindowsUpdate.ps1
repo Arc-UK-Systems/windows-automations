@@ -126,6 +126,8 @@ $SourceNeedsGB  = 15     # expanding an old cumulative update
 $SoftBusyMinutes = 30    # update orchestrator younger than this = someone may be patching
 $RebootWarnSeconds = 300
 $AttemptWindowDays = 30
+$UnrecordedWaitDays = 35 # one monthly patch cycle, before calling a reset unsuccessful
+$KeepRunsDays      = 60
 
 $ScriptStart = Get-Date
 $Stamp     = $ScriptStart.ToString('yyyyMMdd-HHmmss')
@@ -140,6 +142,8 @@ $script:Result  = @{ State = 'FAILED'; Detail = 'script ended without a result' 
 $script:Done    = @{}        # repair steps already run
 $script:OwnDism = $false     # DISM leftovers after this are ours, not someone else's
 $script:Skew    = $null
+$script:RecordedFailures = 0 # any failed install Windows recorded, whatever happened since
+$script:LeftAlone = ''       # failing updates of a type this script never touches
 $script:OldestRecord = $null # how far back this machine's update records go
 $script:View    = [ordered]@{ Audit = 'Unknown'; Deployment = 'Unknown'; Waiting = 'Unknown' }
 $script:Rescanned = $false
@@ -282,7 +286,7 @@ function Save-Pending($Failures) {
 }
 function Start-Run([string]$Signature) {
     # Recorded before any repair, so a run Datto kills part-way still counts as an attempt
-    $cut = (Get-Date).AddDays(-$AttemptWindowDays)
+    $cut = (Get-Date).AddDays(-$KeepRunsDays)
     $script:Run = [pscustomobject]@{ Time = (Get-Date).ToString('o'); Signature = $Signature; State = 'STARTED'; Steps = '' }
     $script:State.Runs = @($script:State.Runs | Where-Object { [datetime]$_.Time -gt $cut }) + $script:Run
     Save-State
@@ -354,7 +358,7 @@ function Set-RebootResult([string]$Detail) {
 # ---------- what has failed? ----------
 function Get-UpdateFamily([string]$Title) {
     # The same update month to month: title without date, KB and build numbers
-    $t = $Title.ToLowerInvariant() -replace 'kb\d+', '' -replace '\b\d{4}-\d{2}\b', '' -replace '\(\d+\.\d+[^)]*\)', ''
+    $t = $Title.ToLowerInvariant() -replace 'kb\d+', '' -replace '\b\d{4}-\d{2}\b', '' -replace '\(\d+\.\d+[^)]*\)', '' -replace 'version \d+\.[\d.]+', ''
     ($t -replace '[^a-z0-9.]+', ' ').Trim()
 }
 function Get-UpdateKB([string]$Title) { if ($Title -match 'KB\d{6,8}') { $Matches[0] } else { '' } }
@@ -402,6 +406,14 @@ function Get-InstallAttempts {
         $list += [pscustomobject]@{ Time = [datetime]$p.Time; Ok = $false; Title = $p.Title; Id = $p.Id; Code = $p.Code }
     }
     $script:OldestRecord = $ages | Sort-Object | Select-Object -First 1
+    # Store apps log the same events, with titles like 9NBLGGH4R315-Microsoft...
+    $list = @($list | Where-Object { $_.Title -cnotmatch '^9[A-Z0-9]{11}-' })
+    $recent = @($list | Where-Object { $_.Time -ge (Get-Date).AddDays(-$LookbackDays) })
+    $script:RecordedFailures = @($recent | Where-Object { -not $_.Ok }).Count
+    $script:LeftAlone = @($recent | Where-Object { $_.Title -match $IgnoreTitle } | Group-Object { Get-UpdateFamily $_.Title } | ForEach-Object {
+            $last = $_.Group | Sort-Object Time, Ok | Select-Object -Last 1
+            if (-not $last.Ok) { "$($last.Title) $($last.Code)" }
+        }) -join '; '
     @($list | Where-Object { $_.Time -ge $since -and $_.Title -notmatch $IgnoreTitle })
 }
 
@@ -865,7 +877,9 @@ function Invoke-Main {
     $unrecorded = $false; $gap = ''
     if ($scan.Ok -and -not $open.Count) {
         $gap = Get-PatchGap $attempts $scan.Updates
-        $unrecorded = $Trigger -eq 'DeployError' -and $scan.Updates.Count -and -not $gap
+        # Only if Windows recorded no failure at all: one that has since installed is just
+        # Datto's status waiting for its next audit
+        $unrecorded = $Trigger -eq 'DeployError' -and $scan.Updates.Count -and -not $gap -and -not $script:RecordedFailures
     }
 
     $faults = @()
@@ -881,7 +895,7 @@ function Invoke-Main {
 
     if (-not $faults.Count) {
         $note = if ($Trigger -eq 'AuditError') { 'audit error has cleared, ' } else { '' }
-        Set-Result 'HEALTHY' "${note}scan OK, $($scan.Updates.Count) waiting, no failed updates outstanding. If Datto still shows an error, request a device audit"
+        Set-Result 'HEALTHY' "${note}scan OK, $($scan.Updates.Count) waiting, no failed updates outstanding. If Datto still shows an error, request a device audit$(if ($script:LeftAlone) { ". Left alone: $($script:LeftAlone)" })"
         return
     }
     $faultText = $faults -join '; '
@@ -893,10 +907,11 @@ function Invoke-Main {
     $past = @($script:State.Runs | Where-Object {
             $_.Signature -eq $signature -and [datetime]$_.Time -gt (Get-Date).AddDays(-$AttemptWindowDays) })
     # A run that looked fine but was followed by the same failure counts as failed too, such
-    # as an update that rolls back at the restart
+    # as an update that rolls back at the restart, or a scan or store that broke again
     $newestFailure = $open | Sort-Object Time | Select-Object -Last 1
     $failedRuns = @($past | Where-Object {
             @('FAILED', 'STARTED') -contains $_.State -or
+            ($_.State -eq 'REPAIRED' -and $_.Steps -match 'Cache|Store' -and (-not $scan.Ok -or $store -like '*Repairable')) -or
             (@('REPAIRED', 'INSTALLED', 'REBOOT_REQUIRED') -contains $_.State -and $newestFailure -and $newestFailure.Time -gt [datetime]$_.Time)
         }).Count
     $atLimit = $failedRuns -ge $MaxAttempts -and -not $Force
@@ -914,9 +929,16 @@ function Invoke-Main {
     # Repaired already and nothing has failed since: wait for the patch window rather than
     # run DISM again on every schedule
     $lastRun = $past | Sort-Object { [datetime]$_.Time } | Select-Object -Last 1
-    if ($unrecorded -and -not $Force -and $lastRun -and $lastRun.State -eq 'REPAIRED' -and [datetime]$lastRun.Time -lt (Get-Date).AddDays(-7)) {
-        Set-Result 'BLOCKED' "$faultText, still so after a reset on $(([datetime]$lastRun.Time).ToString('dd MMM')) - read StdOut in the device's Activities card"
-        return
+    if ($unrecorded -and -not $Force) {
+        # Datto's status describes its last patch run, so give it a full cycle to try again
+        $reset = $script:State.Runs | Where-Object {
+            $_.Signature -eq $signature -and $_.State -eq 'REPAIRED' -and [datetime]$_.Time -gt (Get-Date).AddDays(-$KeepRunsDays)
+        } | Sort-Object { [datetime]$_.Time } | Select-Object -Last 1
+        if ($reset -and [datetime]$reset.Time -lt (Get-Date).AddDays(-$UnrecordedWaitDays)) {
+            Set-Result 'BLOCKED' "$faultText, still so after a reset on $(([datetime]$reset.Time).ToString('dd MMM')) - read StdOut in the device's Activities card"
+            return
+        }
+        if ($reset) { $lastRun = $reset }
     }
     $retryable = $canInstall -and @($open | Where-Object { $_.Status -eq 'Offered' }).Count
     $wasRepaired = $lastRun -and ($lastRun.State -eq 'REPAIRED' -or ($lastRun.State -eq 'BLOCKED' -and $lastRun.Steps -match 'Cache|Store'))

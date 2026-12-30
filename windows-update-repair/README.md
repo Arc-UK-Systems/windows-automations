@@ -36,7 +36,7 @@ component, so the script works out the same answers on the machine:
 | Restart pending | Nothing else until the machine has restarted |
 | Audit failing | Scans a second time, then repairs the scan before anything else |
 | Deployment failing | Repairs by error code; retries in `Active` |
-| Datto says an install failed, Windows has no record (`usrTrigger=DeployError`) | Resets the cache once. If Datto still reports it a week later, `BLOCKED` |
+| Datto says an install failed, Windows has no record (`usrTrigger=DeployError`) | Resets the cache once. If Datto still reports it after 35 days, a full monthly patch cycle, `BLOCKED` |
 | Updates waiting, none tried for `usrStaleDays` | `BLOCKED`: Windows is fine; check the patch policy, approvals and window |
 
 The log and job output show the machine's side as `AuditHere`, `DeploymentHere` and `UpdatesWaiting`,
