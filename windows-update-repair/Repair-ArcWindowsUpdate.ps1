@@ -24,6 +24,7 @@
       deployment failing                repair by error code, retry in Active
       failed in Datto, no trace here    reset the cache once, then ask for a person
       waiting, but nothing ever tried   not a Windows fault: report policy/approval/window
+      cumulative updates half-installed several of them: report it, repair and install nothing
       last cumulative update too old    report it, with whatever else is wrong
       restart pending                   nothing else until it has restarted
 
@@ -54,7 +55,8 @@
       usrLookbackDays  Integer  default 45     how far back a failed install counts
       usrMaxAttempts   Integer  default 2      failed runs on the same fault within 30 days
                                                before it stops trying and reports ESCALATE
-      usrForce         Boolean  default false  ignore usrMaxAttempts for this run
+      usrForce         Boolean  default false  ignore usrMaxAttempts, and the stop for stuck
+                                               updates, for this run
       usrRepairSource  String   default blank  last resort when DISM can't fix the store:
                                                auto   find the older cumulative update whose
                                                       files are missing and use it as source
@@ -77,6 +79,9 @@
     State   : C:\ProgramData\Arc\WindowsUpdateRepair\state.json (failures and past runs:
               resetting Windows Update wipes its own history, so it is kept here)
 
+    Version : 0.4.0-dev  -  30/12/2026  (stops on machines with several cumulative updates
+              stuck half-installed; reads only the end of CBS.log)
+
     Version : 0.3.0-dev  -  30/12/2026  (usrBehindDays: flags machines whose last cumulative
               update is too old, even when nothing has failed)
 
@@ -95,7 +100,7 @@ param()
 # DISM or w32tm would end the run.
 $ErrorActionPreference = 'Continue'
 $ProgressPreference    = 'SilentlyContinue'
-$ScriptVersion = '0.3.0-dev'
+$ScriptVersion = '0.4.0-dev'
 
 # 32-bit PowerShell sees a redirected registry and System32: start again as 64-bit.
 if ([Environment]::Is64BitOperatingSystem -and -not [Environment]::Is64BitProcess) {
@@ -135,6 +140,8 @@ $RebootWarnSeconds = 300
 $AttemptWindowDays = 30
 $UnrecordedWaitDays = 35 # one monthly patch cycle, before calling a reset unsuccessful
 $KeepRunsDays      = 60
+$StuckLimit        = 3      # half-installed cumulative updates before repairs are pointless
+$LogTailMB         = 50     # how much of a servicing log to read
 
 $ScriptStart = Get-Date
 $Stamp     = $ScriptStart.ToString('yyyyMMdd-HHmmss')
@@ -152,7 +159,7 @@ $script:Skew    = $null
 $script:RecordedFailures = 0 # any failed install Windows recorded, whatever happened since
 $script:LeftAlone = ''       # failing updates of a type this script never touches
 $script:OldestRecord = $null # how far back this machine's update records go
-$script:View    = [ordered]@{ Audit = 'Unknown'; Deployment = 'Unknown'; Waiting = 'Unknown'; LastCumulative = 'Unknown' }
+$script:View    = [ordered]@{ Audit = 'Unknown'; Deployment = 'Unknown'; Waiting = 'Unknown'; LastCumulative = 'Unknown'; Stuck = 'Unknown' }
 $script:Rescanned = $false
 $script:Run     = $null     # this run's entry in state.json, once it starts repairing
 
@@ -487,19 +494,33 @@ function Get-PatchGap($Attempts, $Updates) {
     "no update tried in $StaleDays days, $($due.Count) waiting: check patch policy, approvals and patch window"
 }
 
-function Get-LastCumulativeDate {
-    # When the newest cumulative update went on, from the servicing records. No table of
-    # builds to keep up to date. Hotpatched machines record theirs under a different name.
+function Get-CumulativePackages {
+    # Every cumulative update in the servicing records, installed or not. No table of builds
+    # to keep up to date. Hotpatched machines record theirs under a different name.
     $key = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\Packages'
-    $dates = foreach ($name in @(Get-ChildItem $key -Name -ErrorAction SilentlyContinue | Where-Object { $_ -match '^Package_for_(RollupFix|HotpatchFix)' })) {
+    foreach ($name in @(Get-ChildItem $key -Name -ErrorAction SilentlyContinue | Where-Object { $_ -match '^Package_for_(RollupFix|HotpatchFix)' })) {
+        if ($name -notmatch '~~(\d+\.\d+)\.') { continue }
+        $build = [version]$Matches[1]
         $p = Get-ItemProperty -LiteralPath "$key\$name" -ErrorAction SilentlyContinue
-        if ($p.CurrentState -ne 112 -or -not $p.InstallTimeHigh) { continue }      # 112 = installed
-        # The halves can come back signed or unsigned; hex reads the same either way
-        $high = [Convert]::ToUInt32(('{0:X8}' -f $p.InstallTimeHigh), 16)
-        $low  = [Convert]::ToUInt32(('{0:X8}' -f $p.InstallTimeLow), 16)
-        [datetime]::FromFileTime(([int64]$high -shl 32) -bor [int64]$low)
+        $date = $null
+        if ($p.InstallTimeHigh) {
+            # The halves can come back signed or unsigned; hex reads the same either way
+            $high = [Convert]::ToUInt32(('{0:X8}' -f $p.InstallTimeHigh), 16)
+            $low  = [Convert]::ToUInt32(('{0:X8}' -f $p.InstallTimeLow), 16)
+            $date = [datetime]::FromFileTime(([int64]$high -shl 32) -bor [int64]$low)
+        }
+        [pscustomobject]@{ Build = $build; State = [int]$p.CurrentState; Installed = $date }     # 112 = installed, 64 = staged
     }
-    $dates | Sort-Object | Select-Object -Last 1
+}
+
+function Get-StuckText($Packages) {
+    # Updates copied on but never finished. Older than the installed one is normal: Windows
+    # images ship with one. Newer means failed attempts, and each makes the next one harder.
+    $top = $Packages | Where-Object { $_.State -eq 112 } | Sort-Object Build | Select-Object -Last 1
+    $stuck = @($Packages | Where-Object { $_.State -eq 64 -and (-not $top -or $_.Build -gt $top.Build) } | Sort-Object Build)
+    $script:View.Stuck = $stuck.Count
+    if ($stuck.Count -lt $StuckLimit) { return '' }
+    "$($stuck.Count) cumulative updates stuck half-installed ($($stuck[0].Build) to $($stuck[-1].Build)): needs an in-place repair upgrade or rebuild"
 }
 
 function Get-FailureText($Failures) {
@@ -657,9 +678,20 @@ function Get-MissingPackage {
     $logs = Get-ChildItem "$env:windir\Logs\CBS" -Filter '*.log' -ErrorAction SilentlyContinue |
         Where-Object { $_.LastWriteTime -ge $ScriptStart } | Sort-Object LastWriteTime -Descending
     foreach ($l in $logs) {
-        $m = Select-String -LiteralPath $l.FullName -Pattern $pattern |
-            Where-Object { $_.Matches[0].Groups[1].Value -ge $from } | Select-Object -Last 1
-        if ($m) { return @{ Package = $m.Matches[0].Groups[2].Value; Build = $m.Matches[0].Groups[3].Value } }
+        $found = $null; $reader = $null
+        try {
+            # Only the end: these logs can reach 2 GB, and this run's entries are the last ones
+            $file = [IO.File]::Open($l.FullName, 'Open', 'Read', 'ReadWrite')
+            if ($file.Length -gt $LogTailMB * 1MB) { [void]$file.Seek(-$LogTailMB * 1MB, 'End') }
+            $reader = New-Object IO.StreamReader($file)
+            while (-not $reader.EndOfStream) {
+                $line = $reader.ReadLine()
+                if ($line -match $pattern -and $Matches[1] -ge $from) { $found = @{ Package = $Matches[2]; Build = $Matches[3] } }
+            }
+        }
+        catch { Log "  could not read $($l.Name): $($_.Exception.Message)" }
+        finally { if ($reader) { $reader.Dispose() } }
+        if ($found) { return $found }
     }
     $null
 }
@@ -898,7 +930,10 @@ function Invoke-Main {
     if ($scan.Ok) { $script:View.Waiting = $scan.Updates.Count }
     Log "Status here: audit $($script:View.Audit), deployment $($script:View.Deployment), waiting $($script:View.Waiting). Job trigger: $Trigger"
     $unrecorded = $false; $gap = ''; $behind = ''
-    $lastCu = Get-LastCumulativeDate
+    $packages = @(Get-CumulativePackages)
+    $stuckText = Get-StuckText $packages
+    Log "Cumulative updates stuck half-installed: $($script:View.Stuck)"
+    $lastCu = ($packages | Where-Object { $_.State -eq 112 -and $_.Installed } | Sort-Object Installed | Select-Object -Last 1).Installed
     if ($lastCu) {
         $script:View.LastCumulative = $lastCu.ToString('yyyy-MM-dd')
         $age = [int]((Get-Date) - $lastCu).TotalDays
@@ -917,6 +952,7 @@ function Invoke-Main {
     }
 
     $faults = @()
+    if ($stuckText)     { $faults += $stuckText }
     if (-not $scan.Ok)  { $faults += "scan fails $(Get-ErrorText $scan.Code)" }
     if ($open.Count)    { $faults += Get-FailureText $open }
     if ($disabled)      { $faults += "service disabled: $($disabled -join ', ')" }
@@ -955,10 +991,13 @@ function Invoke-Main {
     if ($Mode -eq 'Check') {
         $next = if ($atLimit) { "already failed $failedRuns times, needs hands-on" } else { 'run Repair or Active' }
         if (-not $scan.Ok -and (Get-ErrorClass $scan.Code) -eq 'Network') { $next = Get-NetworkDetail }
+        if ($stuckText) { $next = 'do not run Repair or Active' }
         if ($personOnly) { $next = 'nothing to repair on the machine' }
         Set-Result 'FAULT_FOUND' "$faultText - $next"
         return
     }
+    # Another attempt would only add to the backlog, and neither a reset nor DISM clears it
+    if ($stuckText -and -not $Force) { Set-Result 'BLOCKED' $faultText; return }
     if ($personOnly) { Set-Result 'BLOCKED' "$person - nothing to repair on the machine"; return }
     if ($atLimit) { Set-Result 'ESCALATE' "failed $failedRuns times: $faultText - needs hands-on (usrForce to try again)"; return }
 
@@ -1154,5 +1193,6 @@ Write-Output "AuditHere=$($script:View.Audit)"
 Write-Output "DeploymentHere=$($script:View.Deployment)"
 Write-Output "UpdatesWaiting=$($script:View.Waiting)"
 Write-Output "LastCumulativeUpdate=$($script:View.LastCumulative)"
+Write-Output "StuckUpdates=$($script:View.Stuck)"
 Write-Output '<-End Result->'
 exit 0

@@ -38,10 +38,11 @@ component, so the script works out the same answers on the machine:
 | Deployment failing | Repairs by error code; retries in `Active` |
 | Datto says an install failed, Windows has no record (`usrTrigger=DeployError`) | Resets the cache once. If Datto still reports it after 35 days, a full monthly patch cycle, `BLOCKED` |
 | Updates waiting, none tried for `usrStaleDays` | `BLOCKED`: Windows is fine; check the patch policy, approvals and window |
+| Three or more cumulative updates stuck half-installed | `BLOCKED`, and nothing is repaired or installed. The machine needs an in-place repair upgrade or a rebuild |
 | Last cumulative update installed more than `usrBehindDays` ago | Added to whatever else it finds. `BLOCKED` if that's the only problem, as there's nothing to repair |
 
-The log and job output show the machine's side as `AuditHere`, `DeploymentHere`, `UpdatesWaiting` and
-`LastCumulativeUpdate`, to compare with Datto. The last one is the install date, not the release date,
+The log and job output show the machine's side as `AuditHere`, `DeploymentHere`, `UpdatesWaiting`,
+`LastCumulativeUpdate` and `StuckUpdates`, to compare with Datto. `LastCumulativeUpdate` is the install date, not the release date,
 so a machine that has just installed an old update looks current until the next patch cycle.
 
 ## How it chooses a repair
@@ -75,7 +76,7 @@ Create these in Datto. All are optional.
 | `usrBypassWsus` | `false` | Go direct to Microsoft instead of the machine's configured source. This also bypasses WSUS approvals |
 | `usrLookbackDays` | `45` | How far back a failed install counts |
 | `usrMaxAttempts` | `2` | Failed runs on the same fault within 30 days before it stops and reports `ESCALATE` |
-| `usrForce` | `false` | Ignore that limit for one run |
+| `usrForce` | `false` | Ignore that limit, and the stop for stuck updates, for one run |
 | `usrRepairSource` | blank | For damage DISM can't fix online: `auto`, a KB number, a link or path to a `.msu`, or an expanded folder |
 | `usrBranch` | `main` | Branch to fetch from; `develop` for pilots |
 
@@ -133,6 +134,9 @@ Datto's own status doesn't clear straight away: it is worked out again at the ne
 Schedule jobs away from the patch window; if they overlap, the result is `BUSY`. Use jobs, not a
 Patch monitor: Datto's [monitor page](https://rmm.datto.com/help/en/Content/3NEWUI/Monitors/Monitors.htm)
 says response components don't work on Patch monitors.
+
+To find machines that need a repair upgrade or rebuild, run `Check` widely and filter on UDF 92
+contains `stuck half-installed`.
 
 ## Testing
 

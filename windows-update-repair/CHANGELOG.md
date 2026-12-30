@@ -5,6 +5,14 @@ independently; see each header.
 
 ## [Unreleased]
 
+### 0.4.0-dev: stops on machines with a backlog of stuck updates
+
+- Three or more cumulative updates staged but never installed: reports it and does nothing else. The
+  first pilot server had 23, and every attempt added another. Only updates newer than the installed
+  one count, as Windows images ship with an older one staged.
+- Reads only the last 50 MB of each `CBS.log`. On that server they had reached 2 GB.
+- Job output shows `StuckUpdates`.
+
 ### 0.3.0-dev: flags machines that are far behind
 
 - `usrBehindDays`: reports a machine whose last cumulative update is too old, even if nothing has
