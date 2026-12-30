@@ -18,6 +18,14 @@
       3. The error code picks the repair (see $ErrorInfo). Network, proxy and policy
          errors are reported, never "repaired" with a reset or DISM.
 
+    Datto's patch status: Datto doesn't pass it to components, so the script works out the
+    same three answers here (audit, deployment, updates waiting) and acts on them:
+      audit failing                     fix the scan first
+      deployment failing                repair by error code, retry in Active
+      failed in Datto, no trace here    reset the cache once, then ask for a person
+      waiting, but nothing ever tried   not a Windows fault: report policy/approval/window
+      restart pending                   nothing else until it has restarted
+
     What it installs: only updates that have ALREADY failed on this machine and are still
     offered, whoever started them. It does not check Datto approvals. Anything newer is left
     to the Datto patch window.
@@ -27,6 +35,14 @@
       usrMode          Check (default)  diagnose only, changes nothing on the machine
                        Repair           repair, install nothing; Datto patches as normal
                        Active           repair and retry the failed updates
+      usrTrigger       Auto (default)   work it out from the machine alone
+                       AuditError       this job targets failed Datto audits: get the scan
+                                        working and install nothing, even in Active
+                       DeployError      this job targets failed Datto installs: if Windows
+                                        recorded no failure, don't assume all is well
+      usrStaleDays     Integer  default 45     report a machine with updates waiting and no
+                                               install tried for this long. 0 = off; raise
+                                               it for machines patched less than monthly
       usrUdf           Integer  default 92     UDF for the result
       usrReboot        Boolean  default false  restart if needed, 5 minutes' warning.
                                                Never in Check mode or on a cluster node
@@ -58,6 +74,9 @@
     State   : C:\ProgramData\Arc\WindowsUpdateRepair\state.json (failures and past runs:
               resetting Windows Update wipes its own history, so it is kept here)
 
+    Version : 0.2.0-dev  -  30/12/2026  (acts on Datto's separate audit and deployment
+              statuses: usrTrigger, usrStaleDays, and a second scan before any reset)
+
     Version : 0.1.0-dev  -  30/12/2026  (first version, generalised from Arc's one-off IIS
               out-of-band patch component. Not yet run on a real machine)
 #>
@@ -70,7 +89,7 @@ param()
 # DISM or w32tm would end the run.
 $ErrorActionPreference = 'Continue'
 $ProgressPreference    = 'SilentlyContinue'
-$ScriptVersion = '0.1.0-dev'
+$ScriptVersion = '0.2.0-dev'
 
 # 32-bit PowerShell sees a redirected registry and System32: start again as 64-bit.
 if ([Environment]::Is64BitOperatingSystem -and -not [Environment]::Is64BitProcess) {
@@ -91,6 +110,8 @@ function Get-IntSetting([string]$Name, [int]$Default, [int]$Min, [int]$Max) {
 }
 
 $Mode         = Get-Setting 'usrMode' 'Check'
+$Trigger      = Get-Setting 'usrTrigger' 'Auto'
+$StaleDays    = Get-IntSetting 'usrStaleDays' 45 0 365
 $UdfNumber    = Get-IntSetting 'usrUdf' 92 1 300
 $AllowReboot  = (Get-Setting 'usrReboot' 'false') -eq 'true'
 $BypassWsus   = (Get-Setting 'usrBypassWsus' 'false') -eq 'true'
@@ -119,6 +140,9 @@ $script:Result  = @{ State = 'FAILED'; Detail = 'script ended without a result' 
 $script:Done    = @{}        # repair steps already run
 $script:OwnDism = $false     # DISM leftovers after this are ours, not someone else's
 $script:Skew    = $null
+$script:OldestRecord = $null # how far back this machine's update records go
+$script:View    = [ordered]@{ Audit = 'Unknown'; Deployment = 'Unknown'; Waiting = 'Unknown' }
+$script:Rescanned = $false
 $script:Run     = $null     # this run's entry in state.json, once it starts repairing
 
 # Missing-package build -> the cumulative update that shipped it. Newer catalog titles carry
@@ -342,13 +366,15 @@ $IgnoreTitle = 'Security Intelligence|Definition Update|Defender Antivirus|antim
 function Get-InstallAttempts {
     # Two sources, because each has gaps: a Windows Update reset wipes the history but not
     # the event log, and a busy System log rolls over but the history does not.
-    $since = (Get-Date).AddDays(-$LookbackDays)
+    $since = (Get-Date).AddDays(-[math]::Max($LookbackDays, $StaleDays))
     $list = @()
+    $ages = @(Get-WinEvent -LogName System -Oldest -MaxEvents 1 -ErrorAction SilentlyContinue | ForEach-Object { $_.TimeCreated })
     try {
         $searcher = (New-Object -ComObject Microsoft.Update.Session).CreateUpdateSearcher()
         $count = $searcher.GetTotalHistoryCount()
         if ($count -gt 0) {
             foreach ($h in $searcher.QueryHistory(0, [math]::Min($count, 300))) {
+                if ($h.Date) { $ages += [datetime]::SpecifyKind($h.Date, 'Utc').ToLocalTime() }
                 if (-not $h.Title -or $h.Operation -ne 1 -or $h.ResultCode -lt 2) { continue }
                 $list += [pscustomobject]@{
                     Time = [datetime]::SpecifyKind($h.Date, 'Utc').ToLocalTime()
@@ -375,12 +401,14 @@ function Get-InstallAttempts {
     foreach ($p in $script:State.Pending) {
         $list += [pscustomobject]@{ Time = [datetime]$p.Time; Ok = $false; Title = $p.Title; Id = $p.Id; Code = $p.Code }
     }
+    $script:OldestRecord = $ages | Sort-Object | Select-Object -First 1
     @($list | Where-Object { $_.Time -ge $since -and $_.Title -notmatch $IgnoreTitle })
 }
 
-function Get-OpenFailures {
+function Get-OpenFailures($Attempts) {
     # Families whose latest attempt failed
-    foreach ($g in @(Get-InstallAttempts | Group-Object { Get-UpdateFamily $_.Title })) {
+    $since = (Get-Date).AddDays(-$LookbackDays)
+    foreach ($g in @($Attempts | Where-Object { $_.Time -ge $since } | Group-Object { Get-UpdateFamily $_.Title })) {
         $last = $g.Group | Sort-Object Time, Ok | Select-Object -Last 1
         if ($last.Ok) { continue }
         [pscustomobject]@{
@@ -424,6 +452,19 @@ function Set-FailureStatus($Failures, $Updates) {
         $f.Status = if ($newer) { 'Superseded' } else { 'Cleared' }
         if ($newer) { Log "  $($f.KB) replaced by: $($newer.Title)" } else { Log "  no longer needed: $($f.Title)" }
     }
+}
+
+function Get-PatchGap($Attempts, $Updates) {
+    # Updates waiting but none even tried: Windows is fine, patching isn't reaching it
+    if ($StaleDays -eq 0) { return '' }
+    $cut = (Get-Date).AddDays(-$StaleDays)
+    # Records that don't go back far enough prove nothing
+    if (-not $script:OldestRecord -or $script:OldestRecord -gt $cut) { return '' }
+    if (@($Attempts | Where-Object { $_.Time -ge $cut -and (Get-UpdateKB $_.Title) }).Count) { return '' }
+    $due = @($Updates | Where-Object {
+            $_.Title -match 'Cumulative Update|Security Update' -and $_.LastDeploymentChangeTime -lt (Get-Date).AddDays(-14) })
+    if (-not $due.Count) { return '' }
+    "no update tried in $StaleDays days, $($due.Count) waiting: check patch policy, approvals and patch window"
 }
 
 function Get-FailureText($Failures) {
@@ -785,12 +826,16 @@ function Invoke-Main {
     $cv = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
     Log "$env:COMPUTERNAME - Windows Update repair v$ScriptVersion ($Mode) - build $($cv.CurrentBuildNumber).$($cv.UBR) $($cv.InstallationType)"
     if (@('Check', 'Repair', 'Active') -notcontains $Mode) { Set-Result 'FAILED' "unknown usrMode '$Mode' (Check, Repair or Active)"; return }
+    if (@('Auto', 'AuditError', 'DeployError') -notcontains $Trigger) { Set-Result 'FAILED' "unknown usrTrigger '$Trigger' (Auto, AuditError or DeployError)"; return }
+    # A failed audit is a scan problem: installs belong to the job for failed deployments
+    $canInstall = $Mode -eq 'Active' -and $Trigger -ne 'AuditError'
     if ([int]$cv.CurrentBuildNumber -lt 14393) { Set-Result 'BLOCKED' 'this Windows version no longer gets updates - plan an upgrade'; return }
     Set-Udf "RUNNING | $Mode started, no result yet | $($ScriptStart.ToString('yyyy-MM-dd HH:mm'))"
 
     # Read the failures first: a Windows Update reset wipes its history
     $script:State = Get-State
-    $open = @(Get-OpenFailures)
+    $attempts = @(Get-InstallAttempts)
+    $open = @(Get-OpenFailures $attempts)
     foreach ($f in $open) { Log "Failed $($f.Time.ToString('dd MMM HH:mm')): $($f.Title) - $(Get-ErrorText $f.Code)" }
 
     Assert-NotBusy 'starting'
@@ -812,6 +857,17 @@ function Invoke-Main {
     }
     Save-Pending $open
 
+    # The same answers Datto shows as separate statuses, from this machine's side
+    $script:View.Audit = if ($scan.Ok) { 'Success' } else { 'Error' }
+    $script:View.Deployment = if ($open.Count) { 'Error' } elseif ($attempts.Count) { 'Success' } else { 'NotRun' }
+    if ($scan.Ok) { $script:View.Waiting = $scan.Updates.Count }
+    Log "Status here: audit $($script:View.Audit), deployment $($script:View.Deployment), waiting $($script:View.Waiting). Job trigger: $Trigger"
+    $unrecorded = $false; $gap = ''
+    if ($scan.Ok -and -not $open.Count) {
+        $gap = Get-PatchGap $attempts $scan.Updates
+        $unrecorded = $Trigger -eq 'DeployError' -and $scan.Updates.Count -and -not $gap
+    }
+
     $faults = @()
     if (-not $scan.Ok)  { $faults += "scan fails $(Get-ErrorText $scan.Code)" }
     if ($open.Count)    { $faults += Get-FailureText $open }
@@ -819,9 +875,13 @@ function Invoke-Main {
     if ($clockOut)      { $faults += "clock out by $([int]$script:Skew)s" }
     if ($free -lt $BlockBelowGB) { $faults += "only $free GB free" }
     if (@('Repairable', 'NotRepairable') -contains $store) { $faults += 'component store damaged' }
+    if ($unrecorded)    { $faults += 'Datto reports a failed install but Windows recorded none' }
+    $gapOnly = $gap -and -not $faults.Count
+    if ($gap)           { $faults += $gap }
 
     if (-not $faults.Count) {
-        Set-Result 'HEALTHY' "scan OK, $($scan.Updates.Count) waiting, no failed updates outstanding. If Datto still shows an error, request a device audit"
+        $note = if ($Trigger -eq 'AuditError') { 'audit error has cleared, ' } else { '' }
+        Set-Result 'HEALTHY' "${note}scan OK, $($scan.Updates.Count) waiting, no failed updates outstanding. If Datto still shows an error, request a device audit"
         return
     }
     $faultText = $faults -join '; '
@@ -829,7 +889,7 @@ function Invoke-Main {
 
     # ----- should this run do anything? -----
     $signature = (@($open | ForEach-Object { if ($_.KB) { $_.KB } else { $_.Family } } | Sort-Object) +
-        $(if (-not $scan.Ok) { "scan:$($scan.Code)" }) + $(if ($store -like '*Repairable') { 'store' })) -join ','
+        $(if (-not $scan.Ok) { "scan:$($scan.Code)" }) + $(if ($store -like '*Repairable') { 'store' }) + $(if ($unrecorded) { 'unrecorded' })) -join ','
     $past = @($script:State.Runs | Where-Object {
             $_.Signature -eq $signature -and [datetime]$_.Time -gt (Get-Date).AddDays(-$AttemptWindowDays) })
     # A run that looked fine but was followed by the same failure counts as failed too, such
@@ -844,15 +904,21 @@ function Invoke-Main {
     if ($Mode -eq 'Check') {
         $next = if ($atLimit) { "already failed $failedRuns times, needs hands-on" } else { 'run Repair or Active' }
         if (-not $scan.Ok -and (Get-ErrorClass $scan.Code) -eq 'Network') { $next = Get-NetworkDetail }
+        if ($gapOnly) { $next = 'nothing to repair on the machine' }
         Set-Result 'FAULT_FOUND' "$faultText - $next"
         return
     }
+    if ($gapOnly) { Set-Result 'BLOCKED' "$gap - nothing to repair on the machine"; return }
     if ($atLimit) { Set-Result 'ESCALATE' "failed $failedRuns times: $faultText - needs hands-on (usrForce to try again)"; return }
 
     # Repaired already and nothing has failed since: wait for the patch window rather than
     # run DISM again on every schedule
     $lastRun = $past | Sort-Object { [datetime]$_.Time } | Select-Object -Last 1
-    $retryable = $Mode -eq 'Active' -and @($open | Where-Object { $_.Status -eq 'Offered' }).Count
+    if ($unrecorded -and -not $Force -and $lastRun -and $lastRun.State -eq 'REPAIRED' -and [datetime]$lastRun.Time -lt (Get-Date).AddDays(-7)) {
+        Set-Result 'BLOCKED' "$faultText, still so after a reset on $(([datetime]$lastRun.Time).ToString('dd MMM')) - read StdOut in the device's Activities card"
+        return
+    }
+    $retryable = $canInstall -and @($open | Where-Object { $_.Status -eq 'Offered' }).Count
     $wasRepaired = $lastRun -and ($lastRun.State -eq 'REPAIRED' -or ($lastRun.State -eq 'BLOCKED' -and $lastRun.Steps -match 'Cache|Store'))
     if (-not $Force -and $wasRepaired -and $scan.Ok -and $store -notlike '*Repairable' -and -not $retryable -and
         -not ($newestFailure -and $newestFailure.Time -gt [datetime]$lastRun.Time)) {
@@ -884,6 +950,15 @@ function Invoke-Main {
             Set-Result 'BLOCKED' "scan fails $(Get-ErrorText $scan.Code)$why"
             return
         }
+        # Datto says audit errors are often temporary, so look twice before resetting anything
+        if (-not $script:Rescanned) {
+            $script:Rescanned = $true
+            Log 'Scanning again in a minute, in case it was temporary'
+            Start-Sleep -Seconds 60
+            $scan = Invoke-Scan
+            if ($scan.Ok) { Set-FailureStatus $open $scan.Updates }
+            continue
+        }
         $step = Get-NextRepair $scan.Code
         if (-not $step) {
             Set-Result 'FAILED' "scan still fails $(Get-ErrorText $scan.Code) after: $($script:Done.Keys -join ', ')"
@@ -902,11 +977,12 @@ function Invoke-Main {
 
     # ----- Repair mode, or nothing left to retry -----
     $targets = @($open | Where-Object { $_.Status -eq 'Offered' })
-    if ($Mode -eq 'Repair' -or -not $targets.Count) {
+    if (-not $canInstall -or -not $targets.Count) {
         $steps = @()
         # Retry means nothing to repair: the next patch window is the retry
         foreach ($f in $open) { $s = Get-NextRepair $f.Code; if ($s -and $s -ne 'Retry') { $steps += $s } }
         if ($store -like '*Repairable' -and -not $script:Done.ContainsKey('Store')) { $steps += 'Store' }
+        if ($unrecorded -and -not $script:Done.ContainsKey('Cache')) { $steps += 'Cache' }
         $steps = @($steps | Select-Object -Unique)
         $bad = @()
         foreach ($s in $steps) { if (-not (Invoke-RepairStep $s)) { $bad += $s } }
@@ -918,7 +994,7 @@ function Invoke-Main {
         elseif ($manual.Count)   { Set-Result 'BLOCKED' "needs hands-on: $(Get-FailureText $manual)" }
         elseif (Test-RebootPending) { Set-RebootResult 'repaired, restart needed to finish' }
         else {
-            $what = if ($script:Done.Count) { "repaired ($($script:Done.Keys -join ', '))" } else { 'nothing to repair for this error' }
+            $what = if ($script:Done.Count) { "repaired ($($script:Done.Keys -join ', '))" } elseif ($script:Rescanned) { 'second scan worked' } else { 'nothing to repair for this error' }
             Set-Result 'REPAIRED' "$what, scan OK - Datto's next patch window installs. Was: $faultText"
         }
         return
@@ -1015,5 +1091,8 @@ Write-Output ''
 Write-Output '<-Start Result->'
 Write-Output "RepairStatus=$($script:Result.State)"
 Write-Output "RepairDetail=$($script:Result.Detail)"
+Write-Output "AuditHere=$($script:View.Audit)"
+Write-Output "DeploymentHere=$($script:View.Deployment)"
+Write-Output "UpdatesWaiting=$($script:View.Waiting)"
 Write-Output '<-End Result->'
 exit 0

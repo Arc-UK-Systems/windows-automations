@@ -5,6 +5,18 @@ independently; see each header.
 
 ## [Unreleased]
 
+### 0.2.0-dev: acts on Datto's separate patch statuses
+
+- `usrTrigger`: `AuditError` repairs the scan and never installs; `DeployError` no longer reports
+  `HEALTHY` when Datto saw a failed install that Windows didn't record.
+- `usrStaleDays`: reports machines where updates are waiting but nothing has been tried, which is a
+  patch policy problem and not a Windows fault.
+- Scans a second time before resetting anything, as audit errors are often temporary.
+- Job output shows `AuditHere`, `DeploymentHere` and `UpdatesWaiting`.
+- README: one job per filter. Patch monitors can't run a response component.
+
+### 0.1.0-dev
+
 First version: `Repair-ArcWindowsUpdate.ps1` 0.1.0-dev, `Invoke-ArcWindowsUpdateRepair.ps1` 0.1.0.
 Generalised from Arc's one-off patch component for the December 2026 IIS out-of-band update.
 

@@ -25,6 +25,23 @@ updates. If a newer update has replaced the failed one, the newer one is left fo
 Drivers, previews, feature updates and Defender definitions are never touched. Failed SQL Server or
 Exchange updates can be retried, and those restart services, so run `Active` out of hours.
 
+## How it uses Datto's patch status
+
+Datto now tracks the audit (scan) and the deployment (install) separately. The older single status,
+"Legacy Patch Policy Status", shows only the first problem it finds. Datto doesn't pass either to a
+component, so the script works out the same answers on the machine:
+
+| What it finds | What it does |
+| --- | --- |
+| Restart pending | Nothing else until the machine has restarted |
+| Audit failing | Scans a second time, then repairs the scan before anything else |
+| Deployment failing | Repairs by error code; retries in `Active` |
+| Datto says an install failed, Windows has no record (`usrTrigger=DeployError`) | Resets the cache once. If Datto still reports it a week later, `BLOCKED` |
+| Updates waiting, none tried for `usrStaleDays` | `BLOCKED`: Windows is fine; check the patch policy, approvals and window |
+
+The log and job output show the machine's side as `AuditHere`, `DeploymentHere` and `UpdatesWaiting`,
+to compare with Datto.
+
 ## How it chooses a repair
 
 It reads failed installs from the Windows Update history and the System event log, then runs a live
@@ -48,7 +65,9 @@ Create these in Datto. All are optional.
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `usrMode` | `Check` | `Check`, `Repair` or `Active` |
-| `usrUdf` | `92` | UDF for the result. Confirm it's free in your account first |
+| `usrTrigger` | `Auto` | Why this job picked the device: `Auto`, `AuditError` (never installs) or `DeployError` |
+| `usrStaleDays` | `45` | Report machines with updates waiting and no install tried for this long. `0` turns it off; raise it for machines patched less than monthly |
+| `usrUdf` | `92` | UDF for the result, labelled `WU: Repair Status` |
 | `usrReboot` | `false` | Restart if needed, with 5 minutes' warning. Never in `Check`, never on a cluster node |
 | `usrBypassWsus` | `false` | Go direct to Microsoft instead of the machine's configured source. This also bypasses WSUS approvals |
 | `usrLookbackDays` | `45` | How far back a failed install counts |
@@ -92,15 +111,25 @@ Datto's own status doesn't clear straight away: it is worked out again at the ne
 3. On a WSUS-managed device, check in the log that DISM RestoreHealth succeeds. It may look to WSUS
    for its files and not find them there.
 4. Run `Repair`, then `Active`, on the same devices out of hours. Then release to `main`.
-5. **Make it proactive:** build a device filter for the failing machines and schedule the component
-   against it. Datto's
-   [Last Patch Audit Error Code](https://www.kaseya.com/platform/innovations/datto-rmm-last-patch-audit-error-code/)
-   is available in custom device filters and covers failed audits. For failed installs, Datto
-   suggests a [Patch monitor](https://rmm.datto.com/help/en/Content/3NEWUI/Management/PatchManagement.htm).
-   Schedule it away from the patch window; if they overlap, it reports `BUSY`.
+5. **Make it proactive:** create one job per filter, each with its own `usrTrigger`:
 
-A sensible split is `Active` for workstations, and `Repair` for servers with installs left to their
-patch window.
+   | Filter criteria | `usrTrigger` | Suggested mode |
+   | --- | --- | --- |
+   | `Patch Status` is `Install Error` | `DeployError` | `Active` for workstations, `Repair` for servers |
+   | `Last Successful Patch Audit` older than 7 days | `AuditError` | `Repair` |
+   | `Last Patching` older than 60 days | `Auto` | `Check` |
+
+   Add `Last Seen` within a few days to each, so offline machines are left out. These names are from
+   Datto's [filter criteria list](https://rmm.datto.com/help/en/Content/3NEWUI/FiltersGroups/FilterCriteriaDefinitions.htm),
+   which doesn't list the newer status fields. If your filter builder offers `Last Patch Deployment
+   Status` or `Last Patch Audit Status`, use those with `Error` instead: `Install Error` is hidden
+   when the device also needs a restart. Kaseya says
+   [Last Patch Audit Error Code](https://www.kaseya.com/platform/innovations/datto-rmm-last-patch-audit-error-code/)
+   is in custom filters too.
+
+Schedule jobs away from the patch window; if they overlap, the result is `BUSY`. Use jobs, not a
+Patch monitor: Datto's [monitor page](https://rmm.datto.com/help/en/Content/3NEWUI/Monitors/Monitors.htm)
+says response components don't work on Patch monitors.
 
 ## Testing
 
