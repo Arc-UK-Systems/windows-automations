@@ -119,7 +119,7 @@ Datto's own status doesn't clear straight away: it is worked out again at the ne
    | `Last Successful Patch Audit` older than 7 days | `AuditError` | `Repair` |
    | `Last Patching` older than 60 days | `Auto` | `Check` |
 
-   Add `Last Seen` within a few days to each, so offline machines are left out. These names are from
+   These names are from
    Datto's [filter criteria list](https://rmm.datto.com/help/en/Content/3NEWUI/FiltersGroups/FilterCriteriaDefinitions.htm),
    which doesn't list the newer status fields. If your filter builder offers `Last Patch Deployment
    Status` or `Last Patch Audit Status`, use those with `Error` instead: `Install Error` is hidden

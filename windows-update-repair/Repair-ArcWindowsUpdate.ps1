@@ -921,6 +921,7 @@ function Invoke-Main {
     $retryable = $canInstall -and @($open | Where-Object { $_.Status -eq 'Offered' }).Count
     $wasRepaired = $lastRun -and ($lastRun.State -eq 'REPAIRED' -or ($lastRun.State -eq 'BLOCKED' -and $lastRun.Steps -match 'Cache|Store'))
     if (-not $Force -and $wasRepaired -and $scan.Ok -and $store -notlike '*Repairable' -and -not $retryable -and
+        -not $disabled -and -not $clockOut -and $free -ge $BlockBelowGB -and
         -not ($newestFailure -and $newestFailure.Time -gt [datetime]$lastRun.Time)) {
         $when = ([datetime]$lastRun.Time).ToString('dd MMM')
         if ($lastRun.State -eq 'BLOCKED') { Set-Result 'BLOCKED' "repaired $when but still needs hands-on: $faultText" }
@@ -944,12 +945,6 @@ function Invoke-Main {
 
     # ----- get the scan working -----
     while (-not $scan.Ok) {
-        $class = Get-ErrorClass $scan.Code
-        if ($class -eq 'Network' -or $class -eq 'Manual') {
-            $why = if ($class -eq 'Network') { ' - ' + (Get-NetworkDetail) } else { '' }
-            Set-Result 'BLOCKED' "scan fails $(Get-ErrorText $scan.Code)$why"
-            return
-        }
         # Datto says audit errors are often temporary, so look twice before resetting anything
         if (-not $script:Rescanned) {
             $script:Rescanned = $true
@@ -958,6 +953,12 @@ function Invoke-Main {
             $scan = Invoke-Scan
             if ($scan.Ok) { Set-FailureStatus $open $scan.Updates }
             continue
+        }
+        $class = Get-ErrorClass $scan.Code
+        if ($class -eq 'Network' -or $class -eq 'Manual') {
+            $why = if ($class -eq 'Network') { ' - ' + (Get-NetworkDetail) } else { '' }
+            Set-Result 'BLOCKED' "scan fails $(Get-ErrorText $scan.Code)$why"
+            return
         }
         $step = Get-NextRepair $scan.Code
         if (-not $step) {
