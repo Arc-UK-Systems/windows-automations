@@ -118,6 +118,7 @@ $script:Result  = @{ State = 'FAILED'; Detail = 'script ended without a result' 
 $script:Done    = @{}        # repair steps already run
 $script:OwnDism = $false     # DISM leftovers after this are ours, not someone else's
 $script:Skew    = $null
+$script:Run     = $null     # this run's entry in state.json, once it starts repairing
 
 # Missing-package build -> the cumulative update that shipped it. Newer catalog titles carry
 # the build number and are found by searching for it; add older ones here as they turn up.
@@ -253,12 +254,17 @@ function Save-Pending($Failures) {
         })
     Save-State
 }
-function Add-Run([string]$Signature) {
-    # Every state that means repair work was done; read back by the attempt limit
+function Start-Run([string]$Signature) {
+    # Recorded before any repair, so a run Datto kills part-way still counts as an attempt
     $cut = (Get-Date).AddDays(-$AttemptWindowDays)
-    $keep = @($script:State.Runs | Where-Object { [datetime]$_.Time -gt $cut })
-    $keep += [pscustomobject]@{ Time = (Get-Date).ToString('o'); Signature = $Signature; State = $script:Result.State }
-    $script:State.Runs = $keep
+    $script:Run = [pscustomobject]@{ Time = (Get-Date).ToString('o'); Signature = $Signature; State = 'STARTED' }
+    $script:State.Runs = @($script:State.Runs | Where-Object { [datetime]$_.Time -gt $cut }) + $script:Run
+    Save-State
+}
+function Complete-Run {
+    if (-not $script:Run) { return }      # stopped before any repair
+    $script:Run.Time = (Get-Date).ToString('o')
+    $script:Run.State = $script:Result.State
     Save-State
 }
 
@@ -827,7 +833,7 @@ function Invoke-Main {
     # as an update that rolls back at the restart
     $newestFailure = $open | Sort-Object Time | Select-Object -Last 1
     $failedRuns = @($past | Where-Object {
-            $_.State -eq 'FAILED' -or
+            @('FAILED', 'STARTED') -contains $_.State -or
             (@('REPAIRED', 'INSTALLED', 'REBOOT_REQUIRED') -contains $_.State -and $newestFailure -and $newestFailure.Time -gt [datetime]$_.Time)
         }).Count
     $atLimit = $failedRuns -ge $MaxAttempts -and -not $Force
@@ -849,6 +855,8 @@ function Invoke-Main {
         Set-Result 'REPAIRED' "repaired $(([datetime]$lastRun.Time).ToString('dd MMM')), waiting for the next Datto patch window"
         return
     }
+
+    Start-Run $signature
 
     # ----- repair the simple things -----
     if ($disabled) { Invoke-RepairStep 'Service' | Out-Null }
@@ -873,13 +881,11 @@ function Invoke-Main {
         $step = Get-NextRepair $scan.Code
         if (-not $step) {
             Set-Result 'FAILED' "scan still fails $(Get-ErrorText $scan.Code) after: $($script:Done.Keys -join ', ')"
-            Add-Run $signature
             return
         }
         $ok = Invoke-RepairStep $step
         if ($step -eq 'Cache' -and -not $ok) {
             Set-Result 'FAILED' 'Windows Update cache could not be reset, service hung or folder locked - restart, then run again'
-            Add-Run $signature
             return
         }
         $scan = Invoke-Scan
@@ -909,7 +915,6 @@ function Invoke-Main {
             $what = if ($script:Done.Count) { "repaired ($($script:Done.Keys -join ', '))" } else { 'nothing to repair for this error' }
             Set-Result 'REPAIRED' "$what, scan OK - Datto's next patch window installs. Was: $faultText"
         }
-        Add-Run $signature
         return
     }
 
@@ -965,7 +970,6 @@ function Invoke-Main {
     if ($failed.Count) { $open = @($open | Where-Object { $o = $_; @($failed | Where-Object { $_.Title -eq $o.Title -or ($o.KB -and $_.KB -eq $o.KB) }).Count }) }
     else { $open = @($open | Where-Object { $_.Status -eq 'Superseded' }) }
     Save-Pending $open
-    Add-Run $signature
 }
 
 # One run at a time. A mutex, not a file: Windows releases it if Datto kills the job.
@@ -993,6 +997,7 @@ else {
         }
     }
     finally {
+        Complete-Run
         Set-Udf ("$($script:Result.State -replace '_', ' ') | $($script:Result.Detail) | " + (Get-Date -Format 'yyyy-MM-dd HH:mm'))
         $mutex.ReleaseMutex()
     }

@@ -18,7 +18,8 @@ Generalised from Arc's one-off patch component for the December 2026 IIS out-of-
 - Works from whatever has failed on the machine, not a fixed list of KBs and builds.
 - The error code picks the repair. Network and policy errors no longer trigger a reset or DISM.
 - Uses the machine's own update source, so WSUS approvals hold, unless `usrBypassWsus` is set.
-- Remembers failures and past runs, because a Windows Update reset wipes its history. Stops after
+- Remembers failures and past runs, because a Windows Update reset wipes its history. A run that
+  Datto kills part-way counts as a failed one. Stops after
   `usrMaxAttempts` failed runs.
 - Fetched from git by a pasted stub, and fails the Datto job when a person is needed.
 
