@@ -5,6 +5,14 @@ independently; see each header.
 
 ## [Unreleased]
 
+### 0.3.0-dev: flags machines that are far behind
+
+- `usrBehindDays`: reports a machine whose last cumulative update is too old, even if nothing has
+  failed. Prompted by the first pilot run, on a server last updated three years earlier.
+- Reads the install date from Windows' servicing records, including hotpatches, so there is no list of
+  builds to maintain. Job output shows it as `LastCumulativeUpdate`.
+- `0x80070057` is now explained in the result. Its repair is unchanged.
+
 ### 0.2.0-dev: acts on Datto's separate patch statuses
 
 - `usrTrigger`: `AuditError` repairs the scan and never installs; `DeployError` no longer reports

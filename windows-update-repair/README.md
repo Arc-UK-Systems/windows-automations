@@ -38,9 +38,11 @@ component, so the script works out the same answers on the machine:
 | Deployment failing | Repairs by error code; retries in `Active` |
 | Datto says an install failed, Windows has no record (`usrTrigger=DeployError`) | Resets the cache once. If Datto still reports it after 35 days, a full monthly patch cycle, `BLOCKED` |
 | Updates waiting, none tried for `usrStaleDays` | `BLOCKED`: Windows is fine; check the patch policy, approvals and window |
+| Last cumulative update installed more than `usrBehindDays` ago | Added to whatever else it finds. `BLOCKED` if that's the only problem, as there's nothing to repair |
 
-The log and job output show the machine's side as `AuditHere`, `DeploymentHere` and `UpdatesWaiting`,
-to compare with Datto.
+The log and job output show the machine's side as `AuditHere`, `DeploymentHere`, `UpdatesWaiting` and
+`LastCumulativeUpdate`, to compare with Datto. The last one is the install date, not the release date,
+so a machine that has just installed an old update looks current until the next patch cycle.
 
 ## How it chooses a repair
 
@@ -67,6 +69,7 @@ Create these in Datto. All are optional.
 | `usrMode` | `Check` | `Check`, `Repair` or `Active` |
 | `usrTrigger` | `Auto` | Why this job picked the device: `Auto`, `AuditError` (never installs) or `DeployError` |
 | `usrStaleDays` | `45` | Report machines with updates waiting and no install tried for this long. `0` turns it off; raise it for machines patched less than monthly |
+| `usrBehindDays` | `90` | Report machines whose last cumulative update went on longer ago than this. `0` turns it off |
 | `usrUdf` | `92` | UDF for the result, labelled `WU: Repair Status` |
 | `usrReboot` | `false` | Restart if needed, with 5 minutes' warning. Never in `Check`, never on a cluster node |
 | `usrBypassWsus` | `false` | Go direct to Microsoft instead of the machine's configured source. This also bypasses WSUS approvals |

@@ -24,6 +24,7 @@
       deployment failing                repair by error code, retry in Active
       failed in Datto, no trace here    reset the cache once, then ask for a person
       waiting, but nothing ever tried   not a Windows fault: report policy/approval/window
+      last cumulative update too old    report it, with whatever else is wrong
       restart pending                   nothing else until it has restarted
 
     What it installs: only updates that have ALREADY failed on this machine and are still
@@ -43,6 +44,8 @@
       usrStaleDays     Integer  default 45     report a machine with updates waiting and no
                                                install tried for this long. 0 = off; raise
                                                it for machines patched less than monthly
+      usrBehindDays    Integer  default 90     report a machine whose last cumulative update
+                                               was installed longer ago than this. 0 = off
       usrUdf           Integer  default 92     UDF for the result
       usrReboot        Boolean  default false  restart if needed, 5 minutes' warning.
                                                Never in Check mode or on a cluster node
@@ -74,6 +77,9 @@
     State   : C:\ProgramData\Arc\WindowsUpdateRepair\state.json (failures and past runs:
               resetting Windows Update wipes its own history, so it is kept here)
 
+    Version : 0.3.0-dev  -  30/12/2026  (usrBehindDays: flags machines whose last cumulative
+              update is too old, even when nothing has failed)
+
     Version : 0.2.0-dev  -  30/12/2026  (acts on Datto's separate audit and deployment
               statuses: usrTrigger, usrStaleDays, and a second scan before any reset)
 
@@ -89,7 +95,7 @@ param()
 # DISM or w32tm would end the run.
 $ErrorActionPreference = 'Continue'
 $ProgressPreference    = 'SilentlyContinue'
-$ScriptVersion = '0.2.0-dev'
+$ScriptVersion = '0.3.0-dev'
 
 # 32-bit PowerShell sees a redirected registry and System32: start again as 64-bit.
 if ([Environment]::Is64BitOperatingSystem -and -not [Environment]::Is64BitProcess) {
@@ -112,6 +118,7 @@ function Get-IntSetting([string]$Name, [int]$Default, [int]$Min, [int]$Max) {
 $Mode         = Get-Setting 'usrMode' 'Check'
 $Trigger      = Get-Setting 'usrTrigger' 'Auto'
 $StaleDays    = Get-IntSetting 'usrStaleDays' 45 0 365
+$BehindDays   = Get-IntSetting 'usrBehindDays' 90 0 3650
 $UdfNumber    = Get-IntSetting 'usrUdf' 92 1 300
 $AllowReboot  = (Get-Setting 'usrReboot' 'false') -eq 'true'
 $BypassWsus   = (Get-Setting 'usrBypassWsus' 'false') -eq 'true'
@@ -145,7 +152,7 @@ $script:Skew    = $null
 $script:RecordedFailures = 0 # any failed install Windows recorded, whatever happened since
 $script:LeftAlone = ''       # failing updates of a type this script never touches
 $script:OldestRecord = $null # how far back this machine's update records go
-$script:View    = [ordered]@{ Audit = 'Unknown'; Deployment = 'Unknown'; Waiting = 'Unknown' }
+$script:View    = [ordered]@{ Audit = 'Unknown'; Deployment = 'Unknown'; Waiting = 'Unknown'; LastCumulative = 'Unknown' }
 $script:Rescanned = $false
 $script:Run     = $null     # this run's entry in state.json, once it starts repairing
 
@@ -172,6 +179,7 @@ $ErrorInfo = @{
     '0x8007000D' = @('Cache',   'corrupt download')
     '0x8007000E' = @('Manual',  'out of memory: check RAM and pagefile')                      # *
     '0x80070020' = @('Retry',   'file in use, usually antivirus')
+    '0x80070057' = @('Cache',   'invalid parameter, a general code: look in CBS.log')
     '0x80070070' = @('Disk',    'disk full')                                                  # *
     '0x80070306' = @('Store',   'servicing error')                                            # *
     '0x80070422' = @('Service', 'Windows Update service disabled')
@@ -477,6 +485,21 @@ function Get-PatchGap($Attempts, $Updates) {
             $_.Title -match 'Cumulative Update|Security Update' -and $_.LastDeploymentChangeTime -lt (Get-Date).AddDays(-14) })
     if (-not $due.Count) { return '' }
     "no update tried in $StaleDays days, $($due.Count) waiting: check patch policy, approvals and patch window"
+}
+
+function Get-LastCumulativeDate {
+    # When the newest cumulative update went on, from the servicing records. No table of
+    # builds to keep up to date. Hotpatched machines record theirs under a different name.
+    $key = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\Packages'
+    $dates = foreach ($name in @(Get-ChildItem $key -Name -ErrorAction SilentlyContinue | Where-Object { $_ -match '^Package_for_(RollupFix|HotpatchFix)' })) {
+        $p = Get-ItemProperty -LiteralPath "$key\$name" -ErrorAction SilentlyContinue
+        if ($p.CurrentState -ne 112 -or -not $p.InstallTimeHigh) { continue }      # 112 = installed
+        # The halves can come back signed or unsigned; hex reads the same either way
+        $high = [Convert]::ToUInt32(('{0:X8}' -f $p.InstallTimeHigh), 16)
+        $low  = [Convert]::ToUInt32(('{0:X8}' -f $p.InstallTimeLow), 16)
+        [datetime]::FromFileTime(([int64]$high -shl 32) -bor [int64]$low)
+    }
+    $dates | Sort-Object | Select-Object -Last 1
 }
 
 function Get-FailureText($Failures) {
@@ -874,7 +897,18 @@ function Invoke-Main {
     $script:View.Deployment = if ($open.Count) { 'Error' } elseif ($attempts.Count) { 'Success' } else { 'NotRun' }
     if ($scan.Ok) { $script:View.Waiting = $scan.Updates.Count }
     Log "Status here: audit $($script:View.Audit), deployment $($script:View.Deployment), waiting $($script:View.Waiting). Job trigger: $Trigger"
-    $unrecorded = $false; $gap = ''
+    $unrecorded = $false; $gap = ''; $behind = ''
+    $lastCu = Get-LastCumulativeDate
+    if ($lastCu) {
+        $script:View.LastCumulative = $lastCu.ToString('yyyy-MM-dd')
+        $age = [int]((Get-Date) - $lastCu).TotalDays
+        Log "Last cumulative update installed $($script:View.LastCumulative), $age days ago"
+        if ($BehindDays -gt 0 -and $age -gt $BehindDays) {
+            $behind = "last cumulative update $($script:View.LastCumulative) ($age days ago)"
+            # Nothing offered to a machine this old is a clue of its own
+            if ($scan.Ok -and -not $scan.Updates.Count) { $behind += ', none offered: check WSUS approvals, deferrals and that this Windows version is still supported' }
+        }
+    }
     if ($scan.Ok -and -not $open.Count) {
         $gap = Get-PatchGap $attempts $scan.Updates
         # Only if Windows recorded no failure at all: one that has since installed is just
@@ -890,8 +924,10 @@ function Invoke-Main {
     if ($free -lt $BlockBelowGB) { $faults += "only $free GB free" }
     if (@('Repairable', 'NotRepairable') -contains $store) { $faults += 'component store damaged' }
     if ($unrecorded)    { $faults += 'Datto reports a failed install but Windows recorded none' }
-    $gapOnly = $gap -and -not $faults.Count
-    if ($gap)           { $faults += $gap }
+    # Being behind or never patched needs a person. Repairs run only for the faults above
+    $person = @($behind, $gap | Where-Object { $_ }) -join '; '
+    $personOnly = $person -and -not $faults.Count
+    if ($person)        { $faults += $person }
 
     if (-not $faults.Count) {
         $note = if ($Trigger -eq 'AuditError') { 'audit error has cleared, ' } else { '' }
@@ -919,11 +955,11 @@ function Invoke-Main {
     if ($Mode -eq 'Check') {
         $next = if ($atLimit) { "already failed $failedRuns times, needs hands-on" } else { 'run Repair or Active' }
         if (-not $scan.Ok -and (Get-ErrorClass $scan.Code) -eq 'Network') { $next = Get-NetworkDetail }
-        if ($gapOnly) { $next = 'nothing to repair on the machine' }
+        if ($personOnly) { $next = 'nothing to repair on the machine' }
         Set-Result 'FAULT_FOUND' "$faultText - $next"
         return
     }
-    if ($gapOnly) { Set-Result 'BLOCKED' "$gap - nothing to repair on the machine"; return }
+    if ($personOnly) { Set-Result 'BLOCKED' "$person - nothing to repair on the machine"; return }
     if ($atLimit) { Set-Result 'ESCALATE' "failed $failedRuns times: $faultText - needs hands-on (usrForce to try again)"; return }
 
     # Repaired already and nothing has failed since: wait for the patch window rather than
@@ -1117,5 +1153,6 @@ Write-Output "RepairDetail=$($script:Result.Detail)"
 Write-Output "AuditHere=$($script:View.Audit)"
 Write-Output "DeploymentHere=$($script:View.Deployment)"
 Write-Output "UpdatesWaiting=$($script:View.Waiting)"
+Write-Output "LastCumulativeUpdate=$($script:View.LastCumulative)"
 Write-Output '<-End Result->'
 exit 0
