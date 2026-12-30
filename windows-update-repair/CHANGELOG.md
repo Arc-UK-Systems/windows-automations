@@ -1,0 +1,30 @@
+# Changelog
+
+Changes to the Windows Update repair component. The stub and the script it fetches version
+independently; see each header.
+
+## [Unreleased]
+
+First version: `Repair-ArcWindowsUpdate.ps1` 0.1.0-dev, `Invoke-ArcWindowsUpdateRepair.ps1` 0.1.0.
+Generalised from Arc's one-off patch component for the December 2026 IIS out-of-band update.
+
+### Kept from that component
+
+- `Check` as the default, busy checks before every step, no restart unless asked.
+- Windows Update reset, DISM, catalog lookup and older cumulative update as a repair source.
+
+### Changed
+
+- Works from whatever has failed on the machine, not a fixed list of KBs and builds.
+- The error code picks the repair. Network and policy errors no longer trigger a reset or DISM.
+- Uses the machine's own update source, so WSUS approvals hold, unless `usrBypassWsus` is set.
+- Remembers failures and past runs, because a Windows Update reset wipes its history. Stops after
+  `usrMaxAttempts` failed runs.
+- Fetched from git by a pasted stub, and fails the Datto job when a person is needed.
+
+### Fixed (faults in the original component)
+
+- **Healthy machines were reported as corrupt.** DISM's healthy message, "No component store
+  corruption detected", matched the test for `corrupt`.
+- `0x800F0831` never triggered the DISM repair and retry.
+- COM errors could be recorded as PowerShell's wrapper code instead of the Windows Update one.

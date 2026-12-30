@@ -1,0 +1,112 @@
+# Windows Update repair
+
+A Datto RMM component for machines that Datto shows with a Windows Update error. It finds out why
+updates are failing, repairs only what that failure needs, and can retry the updates that failed.
+It isn't tied to any KB or CVE. It covers Windows 10, Windows 11 and Windows Server 2016 or later.
+
+**Status:** first version, not yet run on a real machine. Pilot it before targeting a filter.
+
+| Script | Pasted into Datto? | Purpose |
+| --- | --- | --- |
+| `Invoke-ArcWindowsUpdateRepair.ps1` | **Yes** | Stub: fetches the real script from git and runs it |
+| `Repair-ArcWindowsUpdate.ps1` | No, fetched on every run | Diagnosis, repair and retry |
+
+## Modes
+
+| `usrMode` | What it does |
+| --- | --- |
+| `Check` (default) | Diagnoses only. Changes nothing except the UDF and its own log and state files |
+| `Repair` | Repairs, but installs nothing. Datto installs at its next patch window |
+| `Active` | Repairs, and retries the updates that failed |
+
+`Active` installs only updates that have **already failed on that machine** and are still offered.
+Datto had already tried them, so this doesn't get ahead of your patch approvals. If a newer update
+has replaced the failed one, the newer one is left for the patch window. Drivers, previews, feature
+updates and Defender definitions are never touched.
+
+## How it chooses a repair
+
+It reads failed installs from the Windows Update history and the System event log, then runs a live
+scan. The scan matters because Datto's error can be a failed audit rather than a failed install.
+
+| Type of error | Examples | What happens |
+| --- | --- | --- |
+| Download or cache | `0x80240022`, `0x8024001E`, `0x8007000D` | Reset the Windows Update cache; if that isn't enough, repair the component store |
+| Component store | `0x800F081F`, `0x800F0831`, `0x80073712` | DISM RestoreHealth and sfc; then `usrRepairSource`, if given |
+| Disk full | `0x80070070` | Component cleanup, update downloads, old temp files |
+| Service disabled, clock wrong | `0x80070422`, `0x80072F8F` | Fix that one thing |
+| Network, proxy, WSUS | `0x80072EE2`, `0x80244022` | Report only, and say whether WSUS or the wider connection is at fault |
+| Needs a person | `0x800F0922`, `0x80070005` | One retry in `Active`, then report |
+
+In `Active` it tries the install first, so DISM only runs on machines that need it.
+
+## Component variables
+
+Create these in Datto. All are optional.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `usrMode` | `Check` | `Check`, `Repair` or `Active` |
+| `usrUdf` | `92` | UDF for the result. Confirm it's free in your account first |
+| `usrReboot` | `false` | Restart if needed, with 5 minutes' warning. Never in `Check`, never on a cluster node |
+| `usrBypassWsus` | `false` | Go direct to Microsoft instead of the machine's configured source. This also bypasses WSUS approvals |
+| `usrLookbackDays` | `45` | How far back a failed install counts |
+| `usrMaxAttempts` | `2` | Failed runs on the same fault within 30 days before it stops and reports `ESCALATE` |
+| `usrForce` | `false` | Ignore that limit for one run |
+| `usrRepairSource` | blank | For damage DISM can't fix online: `auto`, a KB number, a link or path to a `.msu`, or an expanded folder |
+| `usrBranch` | `main` | Branch to fetch from; `develop` for pilots |
+
+`usrRepairSource` can download several GB and needs 15 GB free. It can't open the newer `.msu`
+format, which is a WIM image; expand those by hand and give the folder.
+
+## Results
+
+The UDF reads `STATE | detail | time`.
+
+| State | Meaning | Datto job |
+| --- | --- | --- |
+| `HEALTHY` | Scan works, no failed updates outstanding | Success |
+| `FAULT FOUND` | `Check` found something to repair | Success |
+| `REPAIRED` | Repaired; the next patch window installs | Success |
+| `INSTALLED` | The failed updates are installed | Success |
+| `REBOOT REQUIRED` | Restart, then run again to confirm | Success |
+| `BUSY` | Something else is updating the machine; nothing further changed | Success |
+| `BLOCKED` | Needs a person: network, policy, disk space | Fail |
+| `FAILED` | Repair was tried and didn't work | Fail |
+| `ESCALATE` | Reached `usrMaxAttempts`; no more automatic attempts | Fail |
+| `RUNNING` | Still running. If it's hours old, the job was killed or timed out | n/a |
+
+A failed job therefore always needs a person. Logs are in `C:\ProgramData\Arc\WindowsUpdateRepair\`,
+readable by administrators only.
+
+Datto's own status doesn't clear straight away: it is worked out again at the next audit. Use
+**Request Device Audit** on the device to refresh it.
+
+## Setting it up in Datto
+
+1. Create a PowerShell component named `Arc - Windows Update Repair` and paste in the stub. Add the
+   variables above. Set the timeout to at least 3 hours, as DISM and an install can both be slow.
+2. **Pilot:** run it with `usrBranch=develop` and `usrMode=Check` on a few devices showing an error.
+   Compare the UDF with the error in the device's Activities card (StdOut).
+3. Run `Repair`, then `Active`, on the same devices out of hours. Then release to `main`.
+4. **Make it proactive:** build a device filter for the failing machines and schedule the component
+   against it. Datto's
+   [Last Patch Audit Error Code](https://www.kaseya.com/platform/innovations/datto-rmm-last-patch-audit-error-code/)
+   is available in custom device filters and covers failed audits. For failed installs, Datto
+   suggests a [Patch monitor](https://rmm.datto.com/help/en/Content/3NEWUI/Management/PatchManagement.htm).
+   Schedule it away from the patch window; if they overlap, it reports `BUSY`.
+
+A sensible split is `Active` for workstations, and `Repair` for servers with installs left to their
+patch window.
+
+## Testing
+
+`tests/vm` can run `Check` in the test VM. The other modes need component variables, which the
+harness can't set, so test those on pilot devices.
+
+## References
+
+- [Windows Update common errors](https://learn.microsoft.com/en-us/troubleshoot/windows-client/installing-updates-features-roles/common-windows-update-errors)
+- [Windows Update error reference](https://learn.microsoft.com/en-us/windows/deployment/update/windows-update-error-reference)
+- [Fix Windows Update errors](https://learn.microsoft.com/en-us/troubleshoot/windows-server/installing-updates-features-roles/fix-windows-update-errors)
+- [Datto: "No Data" or "Install Error"](https://rmm.datto.com/help/en/Content/Troubleshooting/GeneralTroubleshooting/PatchStatusNoData.htm)
